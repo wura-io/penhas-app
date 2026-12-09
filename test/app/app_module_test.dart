@@ -8,6 +8,7 @@ import 'package:hive_flutter/hive_flutter.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:modular_test/modular_test.dart';
 import 'package:penhas/app/app_module.dart';
+import 'package:penhas/app/core/data/authorization_status.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/managers/background_task_manager.dart';
 import 'package:penhas/app/core/managers/impl/background_task_manager.dart';
@@ -171,8 +172,10 @@ void main() {
         auth.saveApiToken(token: 'new-session'), throwsStateError);
 
     expect(storage._data['br.com.penhas.tokenServer'], 'new-session');
+    expect(storage._data['br.com.penhas.logoutCleanupPending'], 'pending');
     expect(changes, 1);
-    expect(await feed.apiToken, 'new-session');
+    expect(await auth.authorizationStatus, AuthorizationStatus.anonymous);
+    expect(await feed.apiToken, isEmpty);
   });
 
   test('production feed invalidates on logout before cleanup finishes',

@@ -555,9 +555,70 @@ void main() {
         expect(storage.data[apiTokenKey], isNull);
       } finally {
         identityResponse.complete(http.Response('unavailable', 503));
-        await login;
+        await expectLater(login, throwsStateError);
         await logout;
       }
+    });
+
+    test('an older login cannot succeed after another token is published',
+        () async {
+      final firstRequested = Completer<void>();
+      final firstIdentity = Completer<http.Response>();
+      final storage = _MemoryStorage();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        nativeAudioClient: MockClient((request) {
+          if (request.headers['x-api-key'] == 'first') {
+            firstRequested.complete();
+            return firstIdentity.future;
+          }
+          return Future.value(http.Response('unavailable', 503));
+        }),
+      );
+
+      final first = configuration.saveApiToken(token: 'first');
+      await firstRequested.future.timeout(const Duration(seconds: 1));
+      await configuration.saveApiToken(token: 'second');
+      firstIdentity.complete(http.Response('unavailable', 503));
+
+      await expectLater(first, throwsStateError);
+      expect(storage.data[apiTokenKey], 'second');
+    });
+
+    test('listeners can read the published login credential immediately',
+        () async {
+      final storage = _MemoryStorage();
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+      final seenToken = Completer<String>();
+      configuration.addListener(() async {
+        seenToken.complete(await configuration.apiToken);
+      });
+
+      await configuration.saveApiToken(token: 'published');
+
+      expect(await seenToken.future, 'published');
     });
 
     test('logout waits for a token write that started first', () async {
@@ -761,9 +822,11 @@ void main() {
       final first = configuration.logout();
       await started.future.timeout(const Duration(seconds: 1));
       final login = configuration.saveApiToken(token: 'new-session');
+      final loginFailed = expectLater(login, throwsStateError);
       final second = configuration.logout();
       hash.complete();
-      await Future.wait([first, login, second]);
+      await Future.wait([first, second]);
+      await loginFailed;
 
       expect(storage.data[apiTokenKey], isNull);
       expect(hashDeletes, greaterThanOrEqualTo(2));

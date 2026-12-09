@@ -196,14 +196,18 @@ class AppConfiguration extends ChangeNotifier
     });
     if (token == null || token.isEmpty) return persisted;
     return persisted.then((_) async {
-      if (revision != _sessionRevision || sessionTransitionPending) return;
-      try {
-        await configureNativeAudio(ApiServerConfigure(appConfiguration: this),
-            client: _nativeAudioClient,
-            isSessionCurrent: () =>
-                revision == _sessionRevision && !sessionTransitionPending);
-      } catch (error, stack) {
-        logError(error, stack);
+      if (revision == _sessionRevision && !sessionTransitionPending) {
+        try {
+          await configureNativeAudio(ApiServerConfigure(appConfiguration: this),
+              client: _nativeAudioClient,
+              isSessionCurrent: () =>
+                  revision == _sessionRevision && !sessionTransitionPending);
+        } catch (error, stack) {
+          logError(error, stack);
+        }
+      }
+      if (revision != _sessionRevision || sessionTransitionPending) {
+        throw StateError('Sign-in session was superseded');
       }
     });
   }
@@ -224,9 +228,11 @@ class AppConfiguration extends ChangeNotifier
       await PenhasNativeAudio().suspend();
       await _storage.delete(_offlineHash);
     }
+    await _storage.put(_cleanupPendingKey, 'pending');
     await _storage.put(_tokenKey, token);
-    notifyListeners();
+    await _storage.delete(_cleanupPendingKey);
     onPublished();
+    notifyListeners();
     return;
   }
 
