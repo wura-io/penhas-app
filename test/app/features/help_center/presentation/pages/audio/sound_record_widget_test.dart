@@ -4,6 +4,31 @@ import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
 
 void main() {
+  testWidgets('enlarged duration stays scaled outside the fixed stop circle',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 600);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SoundRecordWidget(
+              audioActivity: AudioActivity('00:05:50', 0, status: 'recording')),
+        ),
+      ),
+    ));
+    final duration = find.text('00:05:50');
+    final circle = find.byType(Ink);
+
+    expect(tester.takeException(), isNull);
+    expect(find.ancestor(of: duration, matching: find.byType(FittedBox)),
+        findsNothing);
+    expect(tester.getTopLeft(duration).dy,
+        greaterThanOrEqualTo(tester.getBottomLeft(circle).dy));
+  });
+
   testWidgets('paused instruction has readable contrast on the page',
       (tester) async {
     await tester.pumpWidget(MaterialApp(
@@ -38,9 +63,11 @@ void main() {
         home: Scaffold(
             body: MediaQuery(
       data: const MediaQueryData(textScaler: TextScaler.linear(2)),
-      child: SoundRecordWidget(
-        audioActivity: AudioActivity('00:12', 0, status: 'paused'),
-        onPressed: () {},
+      child: SingleChildScrollView(
+        child: SoundRecordWidget(
+          audioActivity: AudioActivity('00:12', 0, status: 'paused'),
+          onPressed: () {},
+        ),
       ),
     ))));
     await tester.pump();

@@ -14,6 +14,36 @@ class _Controller extends Mock implements AudioRecordController {}
 class _Navigator extends Mock implements IModularNavigator {}
 
 void main() {
+  testWidgets('failed confirmation hides saved label and keeps recovery alert',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final confirmation = Completer<void>();
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenAnswer((_) => confirmation.future);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    updates.add(AudioActivity('00:05:50', 0,
+        status: 'paused', recoveryWarnings: const ['incomplete']));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    updates.add(AudioActivity('00:05:50', 0, status: 'stopped'));
+    await tester.pump();
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    confirmation.completeError(StateError('confirmation unavailable'));
+    await tester.pump();
+
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    expect(
+        find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
+    expect(find.textContaining('Não foi possível confirmar o salvamento'),
+        findsOneWidget);
+  });
+
   for (final status in ['paused', 'resuming']) {
     testWidgets('$status stop failure stays on the page with guidance',
         (tester) async {
@@ -32,7 +62,7 @@ void main() {
       await tester.tap(find.bySemanticsIdentifier('audio-stop'));
       await tester.pump();
       expect(find.byType(AudioRecordPage), findsOneWidget);
-      expect(find.textContaining('Não foi possível salvar a gravação'),
+      expect(find.textContaining('Não foi possível confirmar o salvamento'),
           findsOneWidget);
       verify(() => controller.stopAudioRecord()).called(1);
     });

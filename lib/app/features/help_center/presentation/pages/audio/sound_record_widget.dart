@@ -53,10 +53,13 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
   @override
   Widget build(BuildContext context) {
     final status = widget.audioActivity?.status ?? 'starting';
+    final duration = widget.audioActivity?.time ?? '';
+    final enlargedDuration = MediaQuery.textScalerOf(context).scale(35) > 50;
     final label = switch (status) {
       'recording' => 'Gravando',
       'paused' => 'Gravação interrompida. Pare e inicie uma nova gravação.',
       'stopped' => 'Salvo neste aparelho',
+      'finalizing' => 'Confirmando salvamento',
       'needs_user_action' => 'Gravação interrompida. Inicie uma nova gravação.',
       'interrupted' => 'Gravação interrompida',
       'resuming' => 'Preparando gravação',
@@ -106,7 +109,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                       color: Colors.white,
                       size: 42,
                     ),
-                    if (widget.audioActivity?.time.isNotEmpty ?? false)
+                    if (duration.isNotEmpty && !enlargedDuration)
                       Semantics(
                         container: true,
                         identifier: 'audio-duration',
@@ -115,7 +118,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                           child: FittedBox(
                             fit: BoxFit.scaleDown,
                             child: Text(
-                              widget.audioActivity!.time,
+                              duration,
                               style: const TextStyle(
                                 fontFamily: 'Lato',
                                 fontSize: 35.0,
@@ -141,6 +144,23 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
               ),
             ),
           ),
+          if (duration.isNotEmpty && enlargedDuration)
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Semantics(
+                container: true,
+                identifier: 'audio-duration',
+                child: Text(
+                  duration,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    fontFamily: 'Lato',
+                    fontSize: 35,
+                    color: Theme.of(context).colorScheme.onSurface,
+                  ),
+                ),
+              ),
+            ),
           if (status == 'paused')
             Padding(
               padding: const EdgeInsets.only(top: 8),
