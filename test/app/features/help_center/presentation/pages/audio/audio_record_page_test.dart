@@ -136,6 +136,28 @@ void main() {
     await updates.close();
   });
 
+  testWidgets('back navigation stays blocked until failed start cleanup ends',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final cleaning = Completer<void>();
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('microphone unavailable'));
+    when(() => controller.dispose()).thenAnswer((_) => cleaning.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+
+    final pop = find.byWidgetPredicate((widget) => widget is PopScope);
+    expect(tester.widget<PopScope>(pop).canPop, isFalse);
+    cleaning.complete();
+    await tester.pumpAndSettle();
+    expect(tester.widget<PopScope>(pop).canPop, isTrue);
+  });
+
   for (final succeeds in [true, false]) {
     testWidgets(
         'stop while start is pending ${succeeds ? 'waits for capture' : 'exits without saving'}',

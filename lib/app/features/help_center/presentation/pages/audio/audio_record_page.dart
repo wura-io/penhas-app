@@ -29,6 +29,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   bool _stopping = false;
   bool _stopFailed = false;
   bool _startFailed = false;
+  bool _startCleanupDone = false;
   Future<void>? _starting;
   StreamSubscription? _streamSubscription;
   AudioRecordController get controller => widget.controller;
@@ -49,6 +50,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
         // Still allow the user to leave without claiming a saved recording.
       }
       if (!mounted) return;
+      setState(() => _startCleanupDone = true);
       showSnackBar(
           scaffoldKey: _scaffoldKey,
           message: 'Não foi possível iniciar a gravação.');
@@ -167,7 +169,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: _startFailed,
+      canPop: _startFailed && _startCleanupDone,
       onPopInvokedWithResult: (didPop, result) async {
         if (!didPop) await _stop();
       },
