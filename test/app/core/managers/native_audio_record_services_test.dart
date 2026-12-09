@@ -55,7 +55,8 @@ void main() {
     messenger.setMockMethodCallHandler(events, null);
   });
 
-  test('failed start cancels native listener and stops partial capture',
+  test(
+      'failed duration lookup cancels listener without stopping another capture',
       () async {
     final eventsCalled = <String>[];
     final calls = <String>[];
@@ -73,8 +74,32 @@ void main() {
     final recorder = _FailingDurationsRecorder();
     try {
       await expectLater(recorder.start(), throwsStateError);
-      expect(calls, contains('stop'));
+      expect(calls, isNot(contains('start')));
+      expect(calls, isNot(contains('stop')));
       expect(eventsCalled, containsAllInOrder(['listen', 'cancel']));
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('native busy start does not stop the session that won the race',
+      () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      calls.add(call.method);
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        throw PlatformException(code: 'busy', message: 'Other session active');
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
+      expect(calls, contains('start'));
+      expect(calls, isNot(contains('stop')));
     } finally {
       await recorder.dispose();
     }

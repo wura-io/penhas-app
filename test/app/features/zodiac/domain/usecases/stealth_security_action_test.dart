@@ -108,5 +108,25 @@ void main() {
         verify(() => audioServices.dispose()).called(1);
       },
     );
+
+    test('dispose without capture does not call native stop', () async {
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+
+      await stealthSecurityAction.dispose();
+      verifyNever(() => audioServices.stop());
+      verify(() => audioServices.dispose()).called(1);
+    });
+
+    test('failed stop during dispose still releases listeners', () async {
+      _configureMock();
+      when(() => audioServices.stop())
+          .thenThrow(StateError('finalization unavailable'));
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+      await stealthSecurityAction.start();
+
+      await stealthSecurityAction.dispose();
+      verify(() => audioServices.stop()).called(1);
+      verify(() => audioServices.dispose()).called(1);
+    });
   });
 }

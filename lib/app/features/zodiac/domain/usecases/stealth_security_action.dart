@@ -21,6 +21,7 @@ class StealthSecurityAction {
   final IGuardianRepository _guardianRepository;
   StreamController<bool>? _streamController = StreamController.broadcast();
   StreamSubscription<AudioActivity>? _nativeStateSubscription;
+  bool _recordingStarted = false;
 
   Stream<bool> get isRunning => _streamController!.stream;
 
@@ -30,18 +31,31 @@ class StealthSecurityAction {
     return await _getCurrentLocation()
         .then((location) => _triggerGuardian(location))
         .then((_) => _startAudioRecord())
-        .then((_) => _streamController!.add(true));
+        .then((_) {
+      _recordingStarted = true;
+      _streamController!.add(true);
+    });
   }
 
   Future<void> stop() async {
+    if (!_recordingStarted) return;
+    _recordingStarted = false;
     await _audioServices.stop();
-    _streamController!.add(false);
+    _streamController?.add(false);
   }
 
   Future<void> dispose() async {
-    await stop();
+    try {
+      await stop();
+    } catch (error, stack) {
+      logError(error, stack);
+    }
     await _nativeStateSubscription?.cancel();
-    await _audioServices.dispose();
+    try {
+      await _audioServices.dispose();
+    } catch (error, stack) {
+      logError(error, stack);
+    }
 
     try {
       if (_streamController != null) {

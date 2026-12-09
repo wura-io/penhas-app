@@ -137,11 +137,6 @@ class NativeAudioRecordServices extends AudioPermissionServices
           token: identity.token);
     } catch (error, stack) {
       _activeSession = null;
-      try {
-        await _native.stop();
-      } catch (_) {
-        // The original start failure explains why the capture was abandoned.
-      }
       await _subscription?.cancel();
       _subscription = null;
       Error.throwWithStackTrace(error, stack);
