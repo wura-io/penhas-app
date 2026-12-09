@@ -20,6 +20,7 @@ public final class CaptureSession {
     private let monotonicClock: () -> Double
     private var lastWall: Double
     private var lastMonotonic: Double
+    public var id: String { session }
     public var elapsedMs: Int { totalBytes * 1000 / (rate * 2) }
     public var onFinalized: ((String) -> Void)?
     public func snapshot() throws -> SessionState {

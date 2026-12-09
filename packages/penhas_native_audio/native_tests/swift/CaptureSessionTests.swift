@@ -2,6 +2,19 @@ import XCTest
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
+    func testCaptureIdentityDoesNotRequireReadingBrokenSessionBeforeStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("session-\(id.lowercased()).json"))
+
+        XCTAssertThrowsError(try capture.snapshot())
+        XCTAssertEqual(capture.id, id)
+    }
+
     func testInterruptedRouteCanBeExplicitlyFinalizedBySession() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
