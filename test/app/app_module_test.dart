@@ -22,6 +22,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 class _MemoryStorage implements ILocalStorage {
   final _data = <String, String>{};
   Completer<void>? hashDeletion;
+  bool failAfterTokenWrite = false;
 
   @override
   Future<bool> hasKey(String key) async => _data.containsKey(key);
@@ -35,6 +36,9 @@ class _MemoryStorage implements ILocalStorage {
       _data.remove(key);
     } else {
       _data[key] = value;
+    }
+    if (key == 'br.com.penhas.tokenServer' && failAfterTokenWrite) {
+      throw StateError('preferences write failed after secure token update');
     }
   }
 
@@ -138,6 +142,37 @@ void main() {
 
     expect(changes, ['', null]);
     expect(await feed.apiToken, '');
+  });
+
+  test('production feed invalidates after a partial token write failure',
+      () async {
+    final storage = _MemoryStorage()
+      .._data['br.com.penhas.tokenServer'] = 'previous-session'
+      ..failAfterTokenWrite = true;
+    cleanGlobals();
+    addTearDown(cleanGlobals);
+    initModule(AppModule(),
+        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('penhas/evidence'), (_) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), null);
+    });
+    final auth = Modular.get<IAppConfiguration>();
+    final feed = Modular.get<IApiServerConfigure>();
+    var changes = 0;
+    (feed as Listenable).addListener(() => changes++);
+    expect(await feed.apiToken, 'previous-session');
+
+    await expectLater(
+        auth.saveApiToken(token: 'new-session'), throwsStateError);
+
+    expect(storage._data['br.com.penhas.tokenServer'], 'new-session');
+    expect(changes, 1);
+    expect(await feed.apiToken, 'new-session');
   });
 
   test('production feed invalidates on logout before cleanup finishes',

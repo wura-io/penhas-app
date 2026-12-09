@@ -183,6 +183,9 @@ class AppConfiguration extends ChangeNotifier
     final persisted = _serializeSession(() async {
       try {
         await _saveApiToken(token, onPublished: release);
+      } catch (_) {
+        notifyListeners();
+        rethrow;
       } finally {
         release();
       }
