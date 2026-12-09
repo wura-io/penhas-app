@@ -50,6 +50,7 @@ class _MemoryStorage implements ILocalStorage {
 class _Hive extends Mock implements HiveInterface {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   group(AppModule, () {
     setUp(() {
       cleanGlobals();

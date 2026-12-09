@@ -1,5 +1,6 @@
 import '../../domain/entities/tweet_badge_entity.dart';
 import '../../domain/entities/tweet_entity.dart';
+import '../../domain/entities/tweet_media_url.dart';
 
 class TweetModel extends TweetEntity {
   TweetModel(
@@ -25,7 +26,7 @@ class TweetModel extends TweetEntity {
         .whereType<Map<String, dynamic>>()
         .map((entry) => entry['sd'])
         .whereType<String>()
-        .where((url) => url.isNotEmpty)
+        .where((url) => parseSignedSdMediaUrl(url) != null)
         .toList(growable: false);
     final meta = jsonData['meta'] as Map<String, dynamic>;
     final tweetMeta = TweetMeta(

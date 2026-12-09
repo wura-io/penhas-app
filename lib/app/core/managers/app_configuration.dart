@@ -56,6 +56,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
             flutterBackgroundService ?? FlutterBackgroundService();
 
   final _tokenKey = 'br.com.penhas.tokenServer';
+  final _cleanupPendingKey = 'br.com.penhas.logoutCleanupPending';
   final _appModes = 'br.com.penhas.appConfigurationModes';
   final _offlineHash = 'br.com.penhas.offlineHash';
 
@@ -64,6 +65,16 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final FlutterBackgroundService _flutterBackgroundService;
   final http.Client? _nativeAudioClient;
   Future<void>? _logoutInFlight;
+  Future<void> _sessionTail = Future<void>.value();
+  Object? _cleanupFailure;
+  StackTrace? _cleanupStack;
+
+  Future<void> _serializeSession(Future<void> Function() action) {
+    final operation = _sessionTail.then((_) => action());
+    _sessionTail =
+        operation.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return operation;
+  }
 
   @override
   Future<String> get apiToken =>
@@ -90,14 +101,15 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final Uri penhasServer;
 
   @override
-  Future<void> saveApiToken({required String? token}) async {
-    final logout = _logoutInFlight;
-    if (logout != null) {
-      try {
-        await logout;
-      } catch (_) {
-        // Cleanup has still settled; the logout caller owns its error.
-      }
+  Future<void> saveApiToken({required String? token}) =>
+      _serializeSession(() => _saveApiToken(token));
+
+  Future<void> _saveApiToken(String? token) async {
+    if (_cleanupFailure != null) {
+      Error.throwWithStackTrace(_cleanupFailure!, _cleanupStack!);
+    }
+    if (await _storage.get(_cleanupPendingKey) != null) {
+      throw StateError('Logout cleanup has not completed');
     }
     if (token != await apiToken) {
       await PenhasNativeAudio().suspend();
@@ -129,7 +141,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   Future<void> logout() {
     final inFlight = _logoutInFlight;
     if (inFlight != null) return inFlight;
-    final operation = _performLogout();
+    final operation = _serializeSession(_performLogout);
     _logoutInFlight = operation;
     return operation.whenComplete(() {
       if (identical(_logoutInFlight, operation)) _logoutInFlight = null;
@@ -138,36 +150,61 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
 
   Future<void> _performLogout() async {
     await PenhasNativeAudio().suspend();
-    Object? tokenError;
-    StackTrace? tokenStack;
+    await _storage.put(_cleanupPendingKey, 'pending');
     try {
       await _storage.delete(_tokenKey);
-      notifyListeners();
     } catch (error, stack) {
-      tokenError = error;
-      tokenStack = stack;
+      try {
+        await _storage.delete(_cleanupPendingKey);
+      } catch (cleanupError, cleanupStack) {
+        logError(cleanupError, cleanupStack);
+      }
+      Error.throwWithStackTrace(error, stack);
     }
+    notifyListeners();
     Object? cleanupError;
     StackTrace? cleanupStack;
+    void recordError(Object error, StackTrace stack) {
+      if (cleanupError == null) {
+        cleanupError = error;
+        cleanupStack = stack;
+      } else {
+        logError(error, stack);
+      }
+    }
+
     try {
       await Future.wait([
-        _storage.delete(_offlineHash),
-        _hive.deleteFromDisk(),
+        Future<void>.sync(() => _storage.delete(_offlineHash)),
+        Future<void>.sync(() => _hive.deleteFromDisk()),
       ]);
     } catch (error, stack) {
-      cleanupError = error;
-      cleanupStack = stack;
+      recordError(error, stack);
     }
-    if (tokenError != null) {
-      if (cleanupError != null) logError(cleanupError, cleanupStack!);
-      Error.throwWithStackTrace(tokenError, tokenStack!);
+    try {
+      _flutterBackgroundService.invoke('stopService');
+    } catch (error, stack) {
+      recordError(error, stack);
+    }
+    try {
+      await _clearUserData();
+    } catch (error, stack) {
+      recordError(error, stack);
     }
     if (cleanupError != null) {
-      Error.throwWithStackTrace(cleanupError, cleanupStack!);
+      _cleanupFailure = cleanupError;
+      _cleanupStack = cleanupStack;
+      Error.throwWithStackTrace(cleanupError!, cleanupStack!);
     }
-    _flutterBackgroundService.invoke('stopService');
-
-    await _clearUserData();
+    try {
+      await _storage.delete(_cleanupPendingKey);
+    } catch (error, stack) {
+      _cleanupFailure = error;
+      _cleanupStack = stack;
+      rethrow;
+    }
+    _cleanupFailure = null;
+    _cleanupStack = null;
   }
 
   @override

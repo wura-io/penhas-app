@@ -479,6 +479,35 @@ void main() {
     expect(canceled, isTrue);
   });
 
+  testWidgets('body error and failed cancellation show the fallback',
+      (tester) async {
+    var canceled = false;
+    final body = StreamController<List<int>>(onCancel: () async {
+      canceled = true;
+      throw StateError('cancel failed');
+    });
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 200));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    body.add(png.sublist(0, 5));
+    body.addError(StateError('socket stopped'));
+    await tester.pumpAndSettle();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    expect(canceled, isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('a response arriving after timeout is discarded', (tester) async {
     final client = _UncooperativeClient();
     Widget page() => MaterialApp(

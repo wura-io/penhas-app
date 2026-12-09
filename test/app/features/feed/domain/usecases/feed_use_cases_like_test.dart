@@ -184,6 +184,9 @@ void main() {
         [
           {'sd': ''}
         ],
+        [
+          {'sd': 'https://api.penhas.com.br/media-download/?m=unsigned'}
+        ],
       ]) {
         test('like retains cached media when response media is $invalidMedia',
             () async {
@@ -254,6 +257,43 @@ void main() {
         final updated = result.fold((_) => fail('Like failed'),
             (cache) => cache.tweets.single as TweetEntity);
         expect(updated.mediaUrls, isEmpty);
+      });
+
+      test('mixed media retains usable SD when the cache has no media',
+          () async {
+        final json =
+            await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+        final post =
+            (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+        post.remove('media');
+        final original = TweetModel.fromJson(post);
+        const signed =
+            'https://api.penhas.com.br/media-download/?m=valid&q=sd&h=signed';
+        final response = TweetModel.fromJson({
+          ...post,
+          'media': [
+            {'sd': signed},
+            {'sd': ''}
+          ],
+          'qtde_likes': 1,
+        });
+        final sut = FeedUseCases(
+            repository: repository, filterPreference: filterPreference);
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  nextPage: null,
+                  hasMore: false,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets: [original],
+                )));
+        when(() => repository.like(option: any(named: 'option')))
+            .thenAnswer((_) async => right(response));
+
+        await sut.fetchOldestTweet();
+        final liked = await sut.like(original);
+        final updated = liked.fold((_) => fail('Like failed'),
+            (cache) => cache.tweets.single as TweetEntity);
+        expect(updated.mediaUrls, [signed]);
       });
 
       test('like uses the media from the cache updated during the request',
@@ -346,6 +386,64 @@ void main() {
             original.lastReply.single.mediaUrls);
       });
 
+      test('zero comments remove a stale last reply from feed and detail',
+          () async {
+        final json =
+            await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+        final post =
+            (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+        final reply = <String, dynamic>{
+          ...post,
+          'id': 'comment',
+          'meta': {
+            ...(post['meta'] as Map<String, dynamic>),
+            'parent_id': post['id'],
+          },
+          'last_reply': null,
+          'media': [
+            {'sd': 'https://api.penhas.com.br/media-download/?m=r&q=sd&h=s'}
+          ],
+        };
+        post['last_reply'] = reply;
+        post['qtde_comentarios'] = 1;
+        final original = TweetModel.fromJson(post);
+        final withoutReplies = TweetModel.fromJson({
+          ...post,
+          'last_reply': null,
+          'qtde_comentarios': 0,
+          'qtde_likes': 1,
+        });
+        final sut = FeedUseCases(
+            repository: repository, filterPreference: filterPreference);
+        var fetches = 0;
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  parent: fetches++ == 0 ? null : original,
+                  nextPage: null,
+                  hasMore: false,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets:
+                      fetches == 1 ? [original] : [original.lastReply.single],
+                )));
+        when(() => repository.like(option: any(named: 'option')))
+            .thenAnswer((_) async => right(withoutReplies));
+
+        await sut.fetchOldestTweet();
+        await sut.fetchTweetDetail(original.id);
+        final details = <Either<Failure, FeedCache>>[];
+        final subscription = sut.tweetDetail(original.id).listen(details.add);
+        addTearDown(subscription.cancel);
+        final result = await sut.like(original);
+        await Future<void>.delayed(Duration.zero);
+        final timeline = result.fold((_) => fail('Like failed'),
+            (cache) => cache.tweets.single as TweetEntity);
+        expect(timeline.lastReply, isEmpty);
+        final detail = details.last.fold((_) => fail('Detail failed'),
+            (cache) => cache.tweets.first as TweetEntity);
+        expect(detail.totalLikes, 1);
+        expect(detail.lastReply, isEmpty);
+      });
+
       test('reply like uses current detail media when response omits media',
           () async {
         final json =
@@ -391,19 +489,83 @@ void main() {
 
         await sut.fetchOldestTweet();
         await sut.fetchTweetDetail(parent.id);
-        final details = <Either<Failure, FeedCache>>[];
-        final subscription = sut.tweetDetail(parent.id).listen(details.add);
+        final updatedDetail = Completer<TweetEntity>();
+        final subscription = sut.tweetDetail(parent.id).listen((result) {
+          result.fold((_) {}, (cache) {
+            final reply = cache.tweets.last as TweetEntity;
+            if (reply.totalLikes == 1 && !updatedDetail.isCompleted) {
+              updatedDetail.complete(reply);
+            }
+          });
+        });
         addTearDown(subscription.cancel);
         final liked = await sut.like(parent.lastReply.single);
 
         final timeline = liked.fold((_) => fail('Like failed'),
             (cache) => cache.tweets.single as TweetEntity);
+        expect(timeline.lastReply.single.totalLikes, 1);
         expect(timeline.lastReply.single.mediaUrls,
             parent.lastReply.single.mediaUrls);
-        final detail = details.last.fold((_) => fail('Detail failed'),
-            (cache) => cache.tweets.last as TweetEntity);
+        final detail =
+            await updatedDetail.future.timeout(const Duration(seconds: 2));
+        expect(detail.totalLikes, 1);
         expect(detail.mediaUrls, currentReply.mediaUrls);
       });
+
+      for (final explicitEmpty in [false, true]) {
+        test(
+            'reply preview ${explicitEmpty ? 'keeps explicit empty media' : 'borrows detail media when unknown'}',
+            () async {
+          final json =
+              await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+          final post =
+              (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+          final reply = <String, dynamic>{
+            ...post,
+            'id': 'comment',
+            'meta': {
+              ...(post['meta'] as Map<String, dynamic>),
+              'parent_id': post['id']
+            },
+            'last_reply': null,
+          }..remove('media');
+          if (explicitEmpty) reply['media'] = [];
+          post['last_reply'] = reply;
+          post['qtde_comentarios'] = 1;
+          final parent = TweetModel.fromJson(post);
+          const detailUrl =
+              'https://api.penhas.com.br/media-download/?m=detail&q=sd&h=signed';
+          final currentReply = TweetModel.fromJson({
+            ...reply,
+            'media': [
+              {'sd': detailUrl}
+            ],
+          });
+          final response = TweetModel.fromJson({...reply, 'qtde_likes': 1});
+          final sut = FeedUseCases(
+              repository: repository, filterPreference: filterPreference);
+          var fetches = 0;
+          when(() => repository.fetch(option: any(named: 'option')))
+              .thenAnswer((_) async => right(TweetSessionEntity(
+                    parent: fetches++ == 0 ? null : parent,
+                    nextPage: null,
+                    hasMore: false,
+                    orderBy: TweetSessionOrder.latestFirst,
+                    tweets: fetches == 1 ? [parent] : [currentReply],
+                  )));
+          when(() => repository.like(option: any(named: 'option')))
+              .thenAnswer((_) async => right(response));
+
+          await sut.fetchOldestTweet();
+          await sut.fetchTweetDetail(parent.id);
+          final liked = await sut.like(parent.lastReply.single);
+          final timeline = liked.fold((_) => fail('Like failed'),
+              (cache) => cache.tweets.single as TweetEntity);
+          expect(timeline.lastReply.single.totalLikes, 1);
+          expect(timeline.lastReply.single.mediaUrls,
+              explicitEmpty ? isEmpty : [detailUrl]);
+        });
+      }
 
       test('sub tweet should get updated cache', () async {
         // arrange

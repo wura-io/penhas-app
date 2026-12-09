@@ -3,12 +3,13 @@ import 'dart:async';
 import 'package:collection/collection.dart';
 import 'package:dartz/dartz.dart';
 import 'package:equatable/equatable.dart';
-import 'package:meta/meta.dart';
+import 'package:flutter/foundation.dart';
 import 'package:rxdart/rxdart.dart';
 
 import '../../../../core/entities/valid_fiel.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/extension/list.dart';
+import '../../../../core/network/api_server_configure.dart';
 import '../entities/tweet_engage_request_option.dart';
 import '../entities/tweet_entity.dart';
 import '../entities/tweet_request_option.dart';
@@ -36,15 +37,23 @@ class FeedUseCases {
   FeedUseCases({
     required ITweetRepository repository,
     required TweetFilterPreference filterPreference,
+    IApiServerConfigure? configuration,
     int maxRows = 100,
   })  : _repository = repository,
         _filterPreference = filterPreference,
-        _maxRowsPerRequest = maxRows;
+        _configuration = configuration,
+        _maxRowsPerRequest = maxRows {
+    if (configuration is Listenable) {
+      (configuration as Listenable).addListener(_invalidateSession);
+    }
+  }
 
   final ITweetRepository _repository;
   final TweetFilterPreference _filterPreference;
+  final IApiServerConfigure? _configuration;
   final int _maxRowsPerRequest;
   String? _nextPage;
+  int _sessionGeneration = 0;
 
   List<TweetTiles> _tweetCacheFetch = [];
   final _TweetDetail _tweetReplyMap = {};
@@ -53,6 +62,24 @@ class FeedUseCases {
 
   final StreamController<_TweetDetail> _tweetDetailsStreamCtrl =
       BehaviorSubject();
+
+  void _invalidateSession() {
+    ++_sessionGeneration;
+    _nextPage = null;
+    _tweetCacheFetch = [];
+    _tweetReplyMap.clear();
+    _updateStream();
+    _tweetDetailsStreamCtrl.add(_tweetReplyMap);
+  }
+
+  void dispose() {
+    final configuration = _configuration;
+    if (configuration is Listenable) {
+      (configuration as Listenable).removeListener(_invalidateSession);
+    }
+    _tweetListStreamCtrl.close();
+    _tweetDetailsStreamCtrl.close();
+  }
 
   Stream<FeedCache> tweetList() => _tweetListStreamCtrl.stream;
 
@@ -73,16 +100,20 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, FeedCache>> fetchNewestTweet() async {
+    final session = _sessionGeneration;
     final request = _newestRequestOption();
     final result = await _repository.fetch(option: request);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map(_prependFetchCache);
   }
 
   Future<Either<Failure, FeedCache>> fetchOldestTweet() async {
+    final session = _sessionGeneration;
     final request = _oldestRequestOption();
     final result = await _repository.fetch(option: request);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map(_appendFetchCache);
   }
 
@@ -93,9 +124,11 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, FeedCache>> fetchTweetDetail(String tweetId) async {
+    final session = _sessionGeneration;
     final option = _buildTweetDetailRequest(tweetId);
     final result = await _repository.fetch(option: option);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map(
       (session) => _buildTweetDetail(session, tweetId),
     );
@@ -105,9 +138,11 @@ class FeedUseCases {
       fetchTweetDetail(tweetId);
 
   Future<Either<Failure, FeedCache>> create(String content) async {
+    final session = _sessionGeneration;
     final option = TweetCreateRequestOption(message: content);
     final result = await _repository.create(option: option);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map((tweet) {
       _insertCreatedTweetIntoCache(tweet);
       _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch));
@@ -116,6 +151,7 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, FeedCache>> delete(TweetEntity tweet) async {
+    final session = _sessionGeneration;
     final previousTweetCacheFetch = _tweetCacheFetch.toList();
     final previousTweetReplyMap = _tweetReplyMap.map(
       (key, value) => MapEntry(key, value.toList()),
@@ -127,6 +163,7 @@ class FeedUseCases {
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: '');
     final result = await _repository.delete(option: option);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.fold(
       (failure) {
         _tweetCacheFetch = previousTweetCacheFetch;
@@ -161,8 +198,10 @@ class FeedUseCases {
   Future<Either<Failure, FeedCache>> _processTweetFavorite(
     TweetEngageRequestOption option,
   ) async {
+    final session = _sessionGeneration;
     final result = await _repository.like(option: option);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map((tweet) {
       _replaceInCache(tweet);
       return FeedCache(tweets: _tweetCacheFetch);
@@ -173,6 +212,7 @@ class FeedUseCases {
     required TweetEntity mainTweet,
     required String comment,
   }) async {
+    final session = _sessionGeneration;
     final option = TweetEngageRequestOption(
       tweetId: mainTweet.id,
       message: comment,
@@ -180,6 +220,7 @@ class FeedUseCases {
 
     final result = await _repository.reply(option: option);
 
+    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
     return result.map(
       (repliedTweet) {
         _updateRepliedTweetIntoCache(mainTweet, repliedTweet);
@@ -324,11 +365,20 @@ class FeedUseCases {
   }
 
   TweetEntity _mergeCachedMedia(TweetEntity incoming, TweetEntity cached) {
+    final detail = _tweetReplyMap[incoming.parentId]
+        ?.firstWhereOrNull((item) => item.id == incoming.id);
     return incoming.copyWith(
-      mediaUrls:
-          incoming.mediaIsComplete ? incoming.mediaUrls : cached.mediaUrls,
+      mediaUrls: incoming.mediaIsComplete
+          ? incoming.mediaUrls
+          : cached.mediaIsComplete || cached.mediaUrls.isNotEmpty
+              ? cached.mediaUrls
+              : incoming.mediaUrls.isNotEmpty
+                  ? incoming.mediaUrls
+                  : detail?.mediaUrls ?? const [],
       lastReply: incoming.lastReply.isEmpty
-          ? cached.lastReply
+          ? incoming.totalReply == 0
+              ? const []
+              : cached.lastReply
           : incoming.lastReply.map((reply) {
               final previous = cached.lastReply
                   .firstWhereOrNull((item) => item.id == reply.id);

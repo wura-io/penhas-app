@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/error/failures.dart';
+import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_engage_request_option.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_entity.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_request_option.dart';
@@ -13,6 +17,20 @@ import 'package:penhas/app/features/feed/domain/usecases/tweet_filter_preference
 class MockTweetRepository extends Mock implements ITweetRepository {}
 
 class MockTweetFilterPreference extends Mock implements TweetFilterPreference {}
+
+class _SessionConfiguration extends ChangeNotifier
+    implements IApiServerConfigure {
+  @override
+  Uri get baseUri => Uri.parse('https://api.penhas.com.br');
+
+  @override
+  Future<String?> get apiToken async => 'old-session';
+
+  @override
+  Future<String> get userAgent async => 'test';
+
+  void logout() => notifyListeners();
+}
 
 void main() {
   late ITweetRepository repository;
@@ -126,6 +144,30 @@ void main() {
           orderBy: TweetSessionOrder.oldestFirst,
           tweets: [],
         );
+      });
+      test('does not publish an old fetch after session invalidation',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final response = Completer<Either<Failure, TweetSessionEntity>>();
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) => response.future);
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+
+        final pending = sut.fetchNewestTweet();
+        configuration.logout();
+        response.complete(right(firstSessionResponse));
+        final result = await pending;
+        await Future<void>.delayed(Duration.zero);
+
+        expect(result.isLeft(), isTrue);
+        expect(timeline.last.tweets, isEmpty);
       });
       test(
         'should get the newest tweets',
