@@ -53,17 +53,17 @@ class _EvidenceExportPageState extends State<EvidenceExportPage> {
             padding: const EdgeInsets.all(24),
             children: [
               const Text(
-                  'Para baixar, escolha onde deseja salvar ou compartilhar o arquivo. '
-                  'O áudio será exportado em uma pasta compactada (arquivo ZIP).'),
+                  'Toque no botão para baixar o arquivo ZIP; depois escolha onde salvar ou compartilhar no menu do sistema. '
+                  'O ZIP inclui apenas os trechos já confirmados pelo servidor. Trechos ainda não enviados não estão nele.'),
               const SizedBox(height: 16),
               const Text(
                   'Ao abrir o ZIP, você encontrará um arquivo JSON com a data e os horários dos trechos da gravação, '
                   'informações para calcular a duração e o motivo registrado para o encerramento, quando conhecido. '
-                  'Esses dados ajudam a preservar a integridade do áudio e podem contribuir para sua avaliação '
-                  'caso seja usado como evidência em um processo judicial.'),
+                  'Esses dados podem contribuir para a avaliação do áudio como evidência. '
+                  'Este aplicativo não verifica as assinaturas nem a integridade dos arquivos do ZIP.'),
               const SizedBox(height: 16),
               const Text(
-                  'O arquivo de áudio para escuta reúne os trechos da gravação; os arquivos originais permanecem no ZIP.'),
+                  'O ZIP contém um arquivo WAV por trecho da gravação, além do arquivo JSON.'),
               const SizedBox(height: 24),
               Builder(
                   builder: (buttonContext) => ElevatedButton(
