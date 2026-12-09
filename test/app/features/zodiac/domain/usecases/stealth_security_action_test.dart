@@ -234,6 +234,40 @@ void main() {
       expect(stops, 2);
     });
 
+    test('pending starts share an alert and pending stops share a native stop',
+        () async {
+      _configureMock();
+      final alert = Completer<void>();
+      final nativeStop = Completer<void>();
+      final states = <bool>[];
+      final subscription = stealthSecurityAction.isRunning.listen(states.add);
+      addTearDown(subscription.cancel);
+      when(() => guardianRepository.alert(any())).thenAnswer((_) async {
+        await alert.future;
+        return right(AlertModel(title: 'title', message: 'message'));
+      });
+      when(() => audioServices.stop()).thenAnswer((_) => nativeStop.future);
+
+      final firstStart = stealthSecurityAction.start();
+      await untilCalled(() => guardianRepository.alert(any()));
+      final secondStart = stealthSecurityAction.start();
+      verify(() => guardianRepository.alert(any())).called(1);
+      alert.complete();
+      await Future.wait([firstStart, secondStart]);
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, isTrue);
+
+      final firstStop = stealthSecurityAction.stop();
+      await untilCalled(() => audioServices.stop());
+      final secondStop = stealthSecurityAction.stop();
+      expect(states.last, isTrue);
+      nativeStop.complete();
+      await Future.wait([firstStop, secondStop]);
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, isFalse);
+      verify(() => audioServices.stop()).called(1);
+    });
+
     test('dispose waits for a pending start before releasing the service',
         () async {
       _configureMock();
