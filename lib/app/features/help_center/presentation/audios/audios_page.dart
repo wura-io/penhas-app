@@ -26,10 +26,14 @@ import '../../../../core/network/api_server_configure.dart';
 
 class AudiosPage extends StatefulWidget {
   const AudiosPage(
-      {super.key, this.title = 'Audios', required this.controller});
+      {super.key,
+      this.title = 'Audios',
+      required this.controller,
+      this.showSavedMessage = false});
 
   final String title;
   final AudiosController controller;
+  final bool showSavedMessage;
 
   @override
   State<AudiosPage> createState() => _AudiosPageState();
@@ -53,6 +57,12 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
       controller.initUpdatesListener();
       controller.loadPage();
+      if (widget.showSavedMessage && mounted) {
+        showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Áudio gravado e salvo em Minhas gravações',
+        );
+      }
     });
   }
 

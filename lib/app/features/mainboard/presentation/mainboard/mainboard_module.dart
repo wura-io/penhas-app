@@ -238,6 +238,7 @@ class MainboardModule extends Module {
           '/helpcenter/audios',
           child: (context, args) => AudiosPage(
             controller: Modular.get<AudiosController>(),
+            showSavedMessage: args.data == true,
           ),
           transition: TransitionType.rightToLeft,
         ),

@@ -87,6 +87,36 @@ void main() {
     expect(audioDescriptionWidget, findsOneWidget);
   });
 
+  testWidgets('saved destination shows confirmation and upload state',
+      (tester) async {
+    final pending = AudioPlayTileEntity(
+      audio: AudioEntity(
+        audioDuration: null,
+        canPlay: false,
+        createdAt: DateTime(2026, 12, 9),
+        id: 'pending-1',
+        isRequestGranted: false,
+        isRequested: false,
+      ),
+      description: 'Salvo neste aparelho · envio pendente',
+      onPlayAudio: (_) {},
+      onActionSheet: (_) {},
+      uploadStatus: TileUploadStatus.waitingNetwork,
+    );
+    when(() => mockController.currentState)
+        .thenReturn(AudiosState.loaded([pending], 'Suas gravações'));
+    await tester.pumpWidget(MaterialApp(
+        home: AudiosPage(
+      controller: mockController,
+      showSavedMessage: true,
+    )));
+    await tester.pump();
+
+    expect(
+        find.text('Áudio gravado e salvo em Minhas gravações'), findsOneWidget);
+    expect(find.text('Salvo neste aparelho · envio pendente'), findsOneWidget);
+  });
+
   testWidgets('Audios Page With State Error', (tester) async {
     // arrange
     const messageError = 'Message error';

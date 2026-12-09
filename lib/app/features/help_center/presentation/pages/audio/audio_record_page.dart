@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 
 import '../../../../../core/managers/audio_record_services.dart';
 import '../../../../../shared/design_system/colors.dart';
@@ -25,6 +26,8 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AudioActivity? _audioActivity;
   bool _changingRecording = false;
+  bool _stopping = false;
+  bool _startFailed = false;
   StreamSubscription? _streamSubscription;
   AudioRecordController get controller => widget.controller;
 
@@ -36,7 +39,10 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
         await controller.startAudioRecord();
       } catch (_) {
         if (!mounted) return;
-        setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
+        setState(() {
+          _startFailed = true;
+          _audioActivity = AudioActivity('', 0, status: 'error');
+        });
         showSnackBar(
             scaffoldKey: _scaffoldKey,
             message: 'Não foi possível iniciar a gravação.');
@@ -80,13 +86,31 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     }
   }
 
+  Future<void> _stop() async {
+    if (_stopping) return;
+    if (_startFailed) {
+      Modular.to.pop(false);
+      return;
+    }
+    setState(() => _stopping = true);
+    try {
+      await controller.stopAudioRecord();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _stopping = false);
+      showSnackBar(
+        scaffoldKey: _scaffoldKey,
+        message: 'Não foi possível salvar o áudio. Tente novamente.',
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: false,
+      canPop: _startFailed,
       onPopInvokedWithResult: (didPop, result) async {
-        if (didPop) return;
-        controller.stopAudioRecord();
+        if (!didPop) await _stop();
       },
       child: Scaffold(
         key: _scaffoldKey,
@@ -102,7 +126,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
                 height: 280,
                 child: SoundRecordWidget(
                   audioActivity: _audioActivity,
-                  onPressed: () async => controller.stopAudioRecord(),
+                  onPressed: _stop,
                 ),
               ),
               AudioRecordControls(

@@ -20,16 +20,23 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
   _AudioRecordController(this._audioServices);
 
   final IAudioRecordServices _audioServices;
+  bool _started = false;
 
   @action
   Future<void> startAudioRecord() async {
-    return _audioServices.start();
+    await _audioServices.start();
+    _started = true;
   }
 
   @action
   Future<void> stopAudioRecord() async {
+    if (!_started) throw StateError('Gravação não iniciada');
     await dispose();
-    Modular.to.pop(true);
+    _started = false;
+    Modular.to.pushReplacementNamed(
+      '/mainboard/helpcenter/audios',
+      arguments: true,
+    );
   }
 
   Stream<AudioActivity> get audioActivity => _audioServices.onProgress;
