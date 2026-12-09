@@ -11,6 +11,7 @@ class CaptureSessionTest {
             val store = EvidenceStore(root)
             val session = UUID.randomUUID().toString()
             val capture = CaptureSession(store, "owner", session, 8000, 5, 30)
+            capture.append(byteArrayOf(1, 0))
             capture.stop()
             assertEquals("stopped", store.confirmedStopped(session, "owner").state)
 
