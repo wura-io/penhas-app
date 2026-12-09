@@ -84,6 +84,8 @@ class AppConfiguration extends ChangeNotifier
   Object? _cleanupFailure;
   StackTrace? _cleanupStack;
 
+  Future<void> waitForSessionTransition() => _sessionTail;
+
   Future<void> _serializeSession(Future<void> Function() action) {
     final operation = _sessionTail.then((_) => action());
     _sessionTail =

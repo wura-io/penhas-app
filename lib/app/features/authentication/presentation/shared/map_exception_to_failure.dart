@@ -8,7 +8,7 @@ class MapExceptionToFailure {
     if (error is InternetConnectionException) {
       return InternetConnectionFailure();
     } else if (error is ApiProviderSessionChangedError) {
-      return ServerFailure();
+      return SessionTransitionFailure();
     } else if (error is ApiProviderSessionError) {
       return ServerSideSessionFailed();
     } else if (error is NetworkServerException) {

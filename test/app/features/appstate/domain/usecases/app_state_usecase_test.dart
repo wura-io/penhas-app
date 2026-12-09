@@ -134,7 +134,8 @@ void main() {
       await configuration.logout();
       response.complete(right(model));
 
-      expect((await pending).isLeft(), isTrue);
+      expect((await pending).fold((failure) => failure, (_) => null),
+          isA<SessionTransitionFailure>());
       expect(storage.data['br.com.penhas.userProfile'], isNull);
     });
 

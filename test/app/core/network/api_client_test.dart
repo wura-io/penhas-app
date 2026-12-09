@@ -79,7 +79,7 @@ void main() {
     test('local supersession differs from an HTTP unauthorized response',
         () async {
       expect(ApiProviderErrorMapper.map(ApiProviderSessionChangedError()),
-          ServerFailure());
+          SessionTransitionFailure());
       expect(ApiProviderErrorMapper.map(ApiProviderSessionError()),
           ServerSideSessionFailed());
 

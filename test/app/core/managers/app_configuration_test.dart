@@ -776,6 +776,9 @@ void main() {
       final first = configuration.logout();
       final second = configuration.logout();
       await storage.deletionStarted.future.timeout(const Duration(seconds: 1));
+      var waiterSettled = false;
+      final waiter = configuration.waitForSessionTransition()
+        ..then((_) => waiterSettled = true);
       var firstSettled = false;
       var secondSettled = false;
       first.then((_) => firstSettled = true);
@@ -785,9 +788,11 @@ void main() {
       expect(notifications, 1);
       expect(firstSettled, isFalse);
       expect(secondSettled, isFalse);
+      expect(waiterSettled, isFalse);
 
       storage.allowDeletion.complete();
-      await Future.wait([first, second]);
+      await Future.wait([first, second, waiter]);
+      expect(waiterSettled, isTrue);
       verify(() => mockHive.deleteFromDisk()).called(1);
       expect(notifications, 1);
       expect(storage.data[cleanupPendingKey], isNull);
