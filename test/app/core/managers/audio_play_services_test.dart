@@ -195,6 +195,8 @@ void main() {
         expect((await loading).isLeft(), isTrue);
         await disposing.then<void>((_) {}, onError: (Object _) {});
       }
+      verify(() => nativePlayer.stop()).called(1);
+      expect(await staged.exists(), isFalse);
     });
   }
 
