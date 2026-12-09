@@ -17,7 +17,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     with SingleTickerProviderStateMixin {
   late final AnimationController _animationController =
       AnimationController(vsync: this, duration: const Duration(seconds: 2));
-  late Animation _animation;
+  late Animation<double> _animation;
 
   @override
   void initState() {
@@ -98,30 +98,35 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
               child: InkWell(
                 excludeFromSemantics: true,
                 onTap: widget.onPressed,
-                child: Ink(
-                  width: diameter,
-                  height: diameter,
-                  decoration: BoxDecoration(
-                    shape: BoxShape.circle,
-                    color: DesignSystemColors.bluishPurple,
-                    boxShadow: status != 'recording'
-                        ? []
-                        : [
-                            for (int i = 1; i <= 5; i++)
-                              BoxShadow(
-                                color: DesignSystemColors.easterPurple
-                                    .withValues(
-                                        alpha: _animationController.value / 2),
-                                spreadRadius: i * _animation.value as double,
-                              )
-                          ],
+                child: AnimatedBuilder(
+                  animation: _animationController,
+                  builder: (context, child) => Ink(
+                    width: diameter,
+                    height: diameter,
+                    decoration: BoxDecoration(
+                      shape: BoxShape.circle,
+                      color: DesignSystemColors.bluishPurple,
+                      boxShadow: status != 'recording'
+                          ? []
+                          : [
+                              for (int i = 1; i <= 5; i++)
+                                BoxShadow(
+                                  color: DesignSystemColors.easterPurple
+                                      .withValues(
+                                          alpha:
+                                              _animationController.value / 2),
+                                  spreadRadius: i * _animation.value,
+                                )
+                            ],
+                    ),
+                    child: child,
                   ),
                   child: Column(
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(canStop ? Icons.stop : Icons.mic,
                           color: Colors.white, size: 42),
-                      if (canStop)
+                      if (canStop && diameter >= 120)
                         const ExcludeSemantics(
                           child: Text('Parar gravação',
                               style:
@@ -133,6 +138,13 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                 ),
               ),
             ),
+            if (canStop && diameter < 120)
+              const ExcludeSemantics(
+                child: Text('Parar gravação',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                        color: DesignSystemColors.darkIndigo, fontSize: 14)),
+              ),
             if (narrow) duration,
             Semantics(
               container: true,

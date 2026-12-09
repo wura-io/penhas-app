@@ -143,6 +143,67 @@ void main() {
     expect(pause.top - circle.bottom, greaterThanOrEqualTo(60));
   });
 
+  testWidgets('stop fits in a 72dp control at 200% text size', (tester) async {
+    tester.view.physicalSize = const Size(72, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          MediaQuery(
+            data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+            child: SoundRecordWidget(
+              audioActivity:
+                  AudioActivity('00:05:50', 0, status: 'interrupted'),
+              onPressed: () {},
+            ),
+          ),
+        ]),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    final circle = tester.getRect(find.byType(Ink));
+    expect(circle.size, const Size(72, 72));
+    expect(
+        tester.getSemantics(find.bySemanticsIdentifier('audio-stop')).rect.size,
+        circle.size);
+    expect(find.bySemanticsIdentifier('audio-duration'), findsOneWidget);
+  });
+
+  testWidgets('recording pulse grows and still clears the pause button',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          SoundRecordWidget(
+            audioActivity: AudioActivity('00:00:02', 0, status: 'recording'),
+            onPressed: () {},
+          ),
+          OutlinedButton(
+              onPressed: () {}, child: const Text('Pausar gravação')),
+        ]),
+      ),
+    ));
+    final initial =
+        (tester.widget<Ink>(find.byType(Ink)).decoration! as BoxDecoration)
+            .boxShadow!
+            .last
+            .spreadRadius;
+    await tester.pump(const Duration(seconds: 1));
+    final animated =
+        (tester.widget<Ink>(find.byType(Ink)).decoration! as BoxDecoration)
+            .boxShadow!
+            .last
+            .spreadRadius;
+    expect(animated, greaterThan(initial));
+    final circle = tester.getRect(find.byType(Ink));
+    final pause = tester.getRect(find.byType(OutlinedButton));
+    expect(pause.top - circle.bottom, greaterThanOrEqualTo(animated));
+  });
+
   testWidgets('renames the state node when the native state changes',
       (tester) async {
     final handle = tester.ensureSemantics();
