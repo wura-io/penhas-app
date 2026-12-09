@@ -94,6 +94,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   StreamSubscription<Map<String, dynamic>>? _subscription;
   String _time = '00:00:00';
   String? _activeSession;
+  Completer<String?>? _startSessionReady;
 
   @override
   Stream<AudioActivity> get onProgress => _progress.stream;
@@ -102,6 +103,17 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> start() async {
+    final ready = Completer<String?>();
+    _startSessionReady = ready;
+    try {
+      await _start(ready);
+    } finally {
+      if (!ready.isCompleted) ready.complete(null);
+      if (identical(_startSessionReady, ready)) _startSessionReady = null;
+    }
+  }
+
+  Future<void> _start(Completer<String?> ready) async {
     // Capture uses only the account already validated at sign-in/app setup.
     // A changed token or endpoint must never reuse another account's owner.
     final identity = await _recordingIdentity(configuration,
@@ -111,6 +123,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
         .contains(current['state'])) {
       _listen();
       _activeSession = current['session'] as String?;
+      ready.complete(_activeSession);
       _onEvent(current);
       return;
     }
@@ -130,6 +143,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
       final session = const Uuid().v4();
       _activeSession = session;
       attemptedSession = session;
+      ready.complete(session);
       await _native.start(
           session: session,
           chunkSeconds: 5,
@@ -203,7 +217,8 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> stop() async {
-    final expectedSession = _activeSession;
+    final pendingStart = _startSessionReady;
+    final expectedSession = _activeSession ?? await pendingStart?.future;
     if (expectedSession == null) {
       throw StateError('Recording session is not available for finalization');
     }
@@ -215,6 +230,9 @@ class NativeAudioRecordServices extends AudioPermissionServices
       }
     } finally {
       if (_activeSession == expectedSession) _activeSession = null;
+      if (identical(_startSessionReady, pendingStart)) {
+        _startSessionReady = null;
+      }
     }
   }
 

@@ -28,7 +28,6 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   bool _stopping = false;
   bool _startFailed = false;
   bool _stopFailed = false;
-  Future<void>? _starting;
   AudioRecordController get controller => widget.controller;
 
   Future<void> _stopRecording() async {
@@ -45,7 +44,6 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
           ));
     }
     try {
-      await _starting;
       if (!mounted) return;
       if (_startFailed || _stopFailed) {
         await controller.closeWithoutSaving();
@@ -54,6 +52,10 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       }
     } catch (_) {
       if (!mounted) return;
+      if (_startFailed) {
+        await controller.closeWithoutSaving();
+        return;
+      }
       setState(() {
         _stopFailed = true;
         _audioActivity = AudioActivity(_audioActivity?.time ?? '', 0,
@@ -74,7 +76,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
-      _starting = _beginRecording();
+      unawaited(_beginRecording());
     });
 
     _streamSubscription = controller.audioActivity.listen((event) {

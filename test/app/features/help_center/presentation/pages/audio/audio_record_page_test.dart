@@ -52,7 +52,8 @@ void main() {
           .thenAnswer((_) => const Stream<AudioActivity>.empty());
       when(() => controller.startAudioRecord())
           .thenAnswer((_) => starting.future);
-      when(() => controller.stopAudioRecord()).thenAnswer((_) async {});
+      when(() => controller.stopAudioRecord())
+          .thenAnswer((_) => starting.future);
       when(() => controller.closeWithoutSaving())
           .thenAnswer((_) async => navigator.pop(false));
       await tester.pumpWidget(
@@ -61,11 +62,11 @@ void main() {
 
       await tester.tap(find.bySemanticsIdentifier('audio-stop'));
       await tester.pump();
-      verifyNever(() => controller.stopAudioRecord());
+      verify(() => controller.stopAudioRecord()).called(1);
       if (succeeds) {
         starting.complete();
         await tester.pump();
-        verify(() => controller.stopAudioRecord()).called(1);
+        verifyNever(() => controller.stopAudioRecord());
         verifyNever(() => navigator.pop(false));
       } else {
         starting.completeError(StateError('permission denied'));
