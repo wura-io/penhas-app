@@ -318,5 +318,27 @@ void main() {
       verify(() => audioServices.stop()).called(1);
       verify(() => audioServices.dispose()).called(1);
     });
+
+    test('dispose during guardian alert never opens the microphone later',
+        () async {
+      _configureMock();
+      final alert = Completer<void>();
+      when(() => guardianRepository.alert(any())).thenAnswer((_) async {
+        await alert.future;
+        return right(AlertModel(title: 'title', message: 'message'));
+      });
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+
+      final starting = stealthSecurityAction.start();
+      await untilCalled(() => guardianRepository.alert(any()));
+      final disposing = stealthSecurityAction.dispose();
+      alert.complete();
+      await starting;
+      await disposing;
+
+      verifyNever(() => audioServices.start());
+      verifyNever(() => audioServices.stop());
+      verify(() => audioServices.dispose()).called(1);
+    });
   });
 }

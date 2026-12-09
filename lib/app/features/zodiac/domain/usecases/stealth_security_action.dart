@@ -23,6 +23,7 @@ class StealthSecurityAction {
   StreamSubscription<AudioActivity>? _nativeStateSubscription;
   bool _recordingStarted = false;
   bool _nativeStartAttempted = false;
+  bool _disposing = false;
   Future<void>? _pendingStart;
   Future<void>? _pendingStop;
   int _startVersion = 0;
@@ -31,6 +32,7 @@ class StealthSecurityAction {
   Stream<bool> get isRunning => _streamController!.stream;
 
   Future<void> start() {
+    if (_disposing) return Future<void>.value();
     _streamController ??= StreamController.broadcast();
     final pending = _pendingStart;
     if (pending != null) return pending;
@@ -49,13 +51,13 @@ class StealthSecurityAction {
   }
 
   Future<void> _beginRecording() async {
-    await _getCurrentLocation()
-        .then((location) => _triggerGuardian(location))
-        .then((_) => _startAudioRecord())
-        .then((_) {
-      _recordingStarted = true;
-      _streamController!.add(true);
-    });
+    final location = await _getCurrentLocation();
+    if (_disposing) return;
+    await _triggerGuardian(location);
+    if (_disposing) return;
+    await _startAudioRecord();
+    _recordingStarted = true;
+    _streamController?.add(true);
   }
 
   Future<void> stop() {
@@ -85,6 +87,7 @@ class StealthSecurityAction {
   }
 
   Future<void> dispose() async {
+    _disposing = true;
     try {
       await stop();
     } catch (error, stack) {
