@@ -15,18 +15,26 @@ class TweetMediaImages extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final base = configuration.baseUri;
-    final trusted = mediaUrls.where((url) {
-      final uri = Uri.tryParse(url);
-      return uri != null &&
-          uri.userInfo.isEmpty &&
-          uri.scheme == base.scheme &&
-          uri.host == base.host &&
-          uri.port == base.port &&
-          (uri.path == '/media-download/' || uri.path == '/media-download') &&
-          uri.queryParameters['q'] == 'sd' &&
-          (uri.queryParameters['m']?.isNotEmpty ?? false) &&
-          (uri.queryParameters['h']?.isNotEmpty ?? false);
-    }).toList();
+    final trusted = mediaUrls
+        .map((url) {
+          final uri = Uri.tryParse(url);
+          if (uri == null ||
+              uri.userInfo.isNotEmpty ||
+              (uri.scheme != 'http' && uri.scheme != 'https') ||
+              (uri.path != '/media-download/' &&
+                  uri.path != '/media-download') ||
+              uri.queryParameters['q'] != 'sd' ||
+              (uri.queryParameters['m']?.isEmpty ?? true) ||
+              (uri.queryParameters['h']?.isEmpty ?? true)) {
+            return null;
+          }
+          // Always request signed media from the configured API, never the URL's host.
+          return base
+              .replace(path: uri.path, query: uri.query, fragment: null)
+              .toString();
+        })
+        .whereType<String>()
+        .toList();
     if (trusted.isEmpty) return const SizedBox.shrink();
 
     return FutureBuilder<String?>(

@@ -47,15 +47,25 @@ void main() {
     expect(find.text('Aviso da PenhaS'), findsOneWidget);
   });
 
-  testWidgets('no image for text-only post or URL outside configured API',
+  testWidgets('no image for text-only post or URL outside signed media path',
       (tester) async {
     await show(tester, const []);
     expect(find.byType(Image), findsNothing);
     await show(tester,
-        const ['https://untrusted.example/media-download/?m=photo&q=sd&h=abc']);
+        const ['https://untrusted.example/collect/?m=photo&q=sd&h=abc']);
     expect(find.byType(Image), findsNothing);
     verifyNever(() => configuration.apiToken);
     expect(find.text('Aviso da PenhaS'), findsOneWidget);
+  });
+
+  testWidgets('uses configured API origin for a signed local-stack URL',
+      (tester) async {
+    const query = 'm=aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa&q=sd&h=abc123def456';
+    await show(tester, ['http://localhost:18000/media-download/?$query']);
+    final image = tester.widget<Image>(find.byType(Image));
+    final network = image.image as NetworkImage;
+    expect(network.url, 'https://api.penhas.com.br/media-download/?$query');
+    expect(network.headers?['X-Api-Key'], 'session-token');
   });
 
   testWidgets('unavailable image does not hide the post or throw',
