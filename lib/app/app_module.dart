@@ -53,7 +53,7 @@ class AppModule extends Module {
         Bind.factory<IAppStateRepository>(
           (i) => AppStateRepository(apiProvider: i.get<IApiProvider>()),
         ),
-        Bind.factory<IApiServerConfigure>(
+        Bind.lazySingleton<IApiServerConfigure>(
           (i) => ApiServerConfigure(
             appConfiguration: i.get<IAppConfiguration>(),
           ),
@@ -77,7 +77,7 @@ class AppModule extends Module {
             sessionToken: i.args.data,
           ),
         ),
-        Bind.factory<IAppConfiguration>(
+        Bind.lazySingleton<IAppConfiguration>(
           (i) => AppConfiguration(storage: i.get<ILocalStorage>()),
         ),
         Bind.factory<LocalStore<UserProfileEntity>>(

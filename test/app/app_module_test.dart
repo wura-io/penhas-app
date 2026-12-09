@@ -1,18 +1,46 @@
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:modular_test/modular_test.dart';
 import 'package:penhas/app/app_module.dart';
+import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/managers/background_task_manager.dart';
 import 'package:penhas/app/core/managers/impl/background_task_manager.dart';
+import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/remoteconfig/i_remote_config.dart';
 import 'package:penhas/app/core/remoteconfig/remote_config.dart';
 import 'package:penhas/app/core/storage/cache_storage.dart';
 import 'package:penhas/app/core/storage/impl/hive_cache_storage.dart';
+import 'package:penhas/app/core/storage/i_local_storage.dart';
 import 'package:shared_preferences_platform_interface/shared_preferences_platform_interface.dart';
+
+class _MemoryStorage implements ILocalStorage {
+  final _data = <String, String>{};
+
+  @override
+  Future<bool> hasKey(String key) async => _data.containsKey(key);
+
+  @override
+  Future<String?> get(String key) async => _data[key];
+
+  @override
+  Future<void> put(String key, String? value) async {
+    if (value == null) {
+      _data.remove(key);
+    } else {
+      _data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete(String key) async => _data.remove(key);
+}
 
 void main() {
   group(AppModule, () {
     setUp(() {
+      cleanGlobals();
       initModule(
         AppModule(),
       );
@@ -54,5 +82,48 @@ void main() {
         expect(instance, isA<BackgroundTaskManager>());
       },
     );
+
+    test('authentication and feed share one observable session', () {
+      SharedPreferencesStorePlatform.instance =
+          InMemorySharedPreferencesStore.empty();
+      final login = Modular.get<IAppConfiguration>();
+      final logout = Modular.get<IAppConfiguration>();
+      final feed = Modular.get<IApiServerConfigure>();
+      final rebuiltFeed = Modular.get<IApiServerConfigure>();
+
+      expect(identical(login, logout), isTrue);
+      expect(identical(feed, rebuiltFeed), isTrue);
+      expect(feed, isA<ApiServerConfigure>());
+    });
+  });
+
+  test('production bindings notify the feed on session save and removal',
+      () async {
+    final storage = _MemoryStorage();
+    cleanGlobals();
+    addTearDown(cleanGlobals);
+    initModule(AppModule(),
+        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('penhas/evidence'), (_) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), null);
+    });
+    expect(Modular.get<ILocalStorage>(), same(storage));
+    final auth = Modular.get<IAppConfiguration>();
+    final feed = Modular.get<IApiServerConfigure>();
+    final changes = <String?>[];
+    (feed as Listenable).addListener(() {
+      changes.add(storage._data['br.com.penhas.tokenServer']);
+    });
+
+    await auth.saveApiToken(token: '');
+    await auth.saveApiToken(token: null);
+
+    expect(changes, ['', null]);
+    expect(await feed.apiToken, '');
   });
 }

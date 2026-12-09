@@ -175,6 +175,81 @@ void main() {
         expect(updated.mediaUrls, before.mediaUrls);
       });
 
+      for (final invalidMedia in [
+        null,
+        {'sd': 'not a list'}
+      ]) {
+        test('like retains cached media when response media is $invalidMedia',
+            () async {
+          final json =
+              await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+          final post =
+              (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+          const url =
+              'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed';
+          post['media'] = [
+            {'sd': url}
+          ];
+          final before = TweetModel.fromJson(post);
+          final response = Map<String, dynamic>.from(post);
+          if (invalidMedia == null) {
+            response.remove('media');
+          } else {
+            response['media'] = invalidMedia;
+          }
+          response['qtde_likes'] = before.totalLikes + 1;
+          final sut = FeedUseCases(
+              repository: repository, filterPreference: filterPreference);
+          when(() => repository.fetch(option: any(named: 'option')))
+              .thenAnswer((_) async => right(TweetSessionEntity(
+                    nextPage: null,
+                    hasMore: false,
+                    orderBy: TweetSessionOrder.latestFirst,
+                    tweets: [before],
+                  )));
+          when(() => repository.like(option: any(named: 'option')))
+              .thenAnswer((_) async => right(TweetModel.fromJson(response)));
+
+          await sut.fetchOldestTweet();
+          final result = await sut.like(before);
+          final updated = result.fold((_) => fail('Like failed'),
+              (cache) => cache.tweets.single as TweetEntity);
+          expect(updated.totalLikes, before.totalLikes + 1);
+          expect(updated.mediaUrls, [url]);
+        });
+      }
+
+      test('explicit empty media on like removes deleted images', () async {
+        final json =
+            await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+        final post =
+            (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+        post['media'] = [
+          {
+            'sd':
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          }
+        ];
+        final before = TweetModel.fromJson(post);
+        final sut = FeedUseCases(
+            repository: repository, filterPreference: filterPreference);
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  nextPage: null,
+                  hasMore: false,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets: [before],
+                )));
+        when(() => repository.like(option: any(named: 'option'))).thenAnswer(
+            (_) async => right(TweetModel.fromJson({...post, 'media': []})));
+
+        await sut.fetchOldestTweet();
+        final result = await sut.like(before);
+        final updated = result.fold((_) => fail('Like failed'),
+            (cache) => cache.tweets.single as TweetEntity);
+        expect(updated.mediaUrls, isEmpty);
+      });
+
       test('sub tweet should get updated cache', () async {
         // arrange
         final sut = FeedUseCases(

@@ -146,7 +146,7 @@ class FeedUseCases {
 
   Future<Either<Failure, FeedCache>> like(TweetEntity tweet) async {
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: '');
-    return _processTweetFavorite(option);
+    return _processTweetFavorite(option, tweet);
   }
 
   Future<Either<Failure, FeedCache>> unlike(TweetEntity tweet) async {
@@ -155,16 +155,19 @@ class FeedUseCases {
       dislike: true,
       message: '',
     );
-    return _processTweetFavorite(option);
+    return _processTweetFavorite(option, tweet);
   }
 
   Future<Either<Failure, FeedCache>> _processTweetFavorite(
     TweetEngageRequestOption option,
+    TweetEntity original,
   ) async {
     final result = await _repository.like(option: option);
 
     return result.map((tweet) {
-      _replaceInCache(tweet);
+      _replaceInCache(tweet.mediaIsComplete
+          ? tweet
+          : tweet.copyWith(mediaUrls: original.mediaUrls));
       return FeedCache(tweets: _tweetCacheFetch);
     });
   }

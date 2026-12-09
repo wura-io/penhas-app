@@ -16,6 +16,7 @@ class TweetModel extends TweetEntity {
       super.parentId,
       required List<TweetModel> super.lastReply,
       super.mediaUrls,
+      super.mediaIsComplete,
       required super.badges});
 
   factory TweetModel.fromJson(Map<String, dynamic> jsonData) {
@@ -56,6 +57,7 @@ class TweetModel extends TweetEntity {
           .whereType<String>()
           .where((url) => url.isNotEmpty)
           .toList(growable: false),
+      mediaIsComplete: media is List,
       badges: badges,
     );
   }

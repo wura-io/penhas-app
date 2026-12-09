@@ -19,6 +19,7 @@ class TweetEntity extends TweetTiles {
     this.parentId,
     this.lastReply = const [],
     List<String> mediaUrls = const [],
+    this.mediaIsComplete = true,
     required this.badges,
   }) : mediaUrls = List<String>.unmodifiable(mediaUrls);
 
@@ -35,6 +36,7 @@ class TweetEntity extends TweetTiles {
   final TweetMeta meta;
   final List<TweetEntity> lastReply;
   final List<String> mediaUrls;
+  final bool mediaIsComplete;
   final List<TweetBadgeEntity> badges;
 
   @override
@@ -85,6 +87,7 @@ class TweetEntity extends TweetTiles {
       parentId: parentId ?? this.parentId,
       lastReply: lastReply ?? this.lastReply,
       mediaUrls: mediaUrls ?? this.mediaUrls,
+      mediaIsComplete: mediaIsComplete,
       badges: badges ?? this.badges,
     );
   }

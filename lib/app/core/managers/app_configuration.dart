@@ -119,12 +119,12 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   @override
   Future<void> logout() async {
     await PenhasNativeAudio().suspend();
+    await _storage.delete(_tokenKey);
+    notifyListeners();
     await Future.wait([
-      _storage.delete(_tokenKey),
       _storage.delete(_offlineHash),
       _hive.deleteFromDisk(),
     ]);
-    notifyListeners();
     _flutterBackgroundService.invoke('stopService');
 
     await _clearUserData();

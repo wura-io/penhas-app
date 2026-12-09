@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -32,6 +33,39 @@ class _SessionConfiguration extends ChangeNotifier
   void changeToken(String next) {
     token = next;
     notifyListeners();
+  }
+}
+
+class _DelayedClient extends http.BaseClient {
+  final response = Completer<http.StreamedResponse>();
+  http.BaseRequest? request;
+  int closes = 0;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    this.request = request;
+    return Future.any([
+      response.future,
+      (request as http.AbortableRequest)
+          .abortTrigger!
+          .then((_) => throw StateError('request canceled')),
+    ]);
+  }
+
+  @override
+  void close() => closes++;
+}
+
+class _ResponseClient extends http.BaseClient {
+  _ResponseClient(this.response);
+
+  final http.StreamedResponse response;
+  http.BaseRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) async {
+    this.request = request;
+    return response;
   }
 }
 
@@ -123,12 +157,9 @@ void main() {
 
   testWidgets('redirect never forwards authentication to another origin',
       (tester) async {
-    var requests = 0;
+    final requests = <http.Request>[];
     final client = MockClient((request) async {
-      requests++;
-      expect(request.url.host, 'api.penhas.com.br');
-      expect(request.followRedirects, isFalse);
-      expect(request.headers['X-Api-Key'], 'session-token');
+      requests.add(request);
       return http.Response('', 302,
           headers: {'location': 'https://other.example/collect'});
     });
@@ -144,7 +175,10 @@ void main() {
       ),
     ));
     await tester.pumpAndSettle();
-    expect(requests, 1);
+    expect(requests, hasLength(1));
+    expect(requests.single.url.host, 'api.penhas.com.br');
+    expect(requests.single.followRedirects, isFalse);
+    expect(requests.single.headers['X-Api-Key'], 'session-token');
     expect(find.text('Imagem indisponível'), findsOneWidget);
   });
 
@@ -202,6 +236,226 @@ void main() {
     expect(requests, hasLength(1));
     verifyNever(() => configuration.apiToken);
     expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('changing HTTP client retries an unavailable signed image',
+      (tester) async {
+    const url =
+        'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed';
+    final first = MockClient((_) async => http.Response('', 404));
+    var secondRequests = 0;
+    final second = MockClient((_) async {
+      secondRequests++;
+      return http.Response.bytes(png, 200);
+    });
+    Widget page(http.Client client) => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+                mediaUrls: const [url],
+                configuration: configuration,
+                client: client),
+          ),
+        );
+
+    await tester.pumpWidget(page(first));
+    await tester.pumpAndSettle();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    await tester.pumpWidget(page(second));
+    await tester.pumpAndSettle();
+    expect(secondRequests, 1);
+    expect(find.byType(Image), findsOneWidget);
+  });
+
+  testWidgets('returning to a removed URL loads it again', (tester) async {
+    const first =
+        'https://api.penhas.com.br/media-download/?m=first&q=sd&h=signed';
+    const second =
+        'https://api.penhas.com.br/media-download/?m=second&q=sd&h=signed';
+    Widget page(String url) => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+                mediaUrls: [url],
+                configuration: configuration,
+                client: imageClient),
+          ),
+        );
+
+    await tester.pumpWidget(page(first));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(page(second));
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(page(first));
+    await tester.pumpAndSettle();
+    expect(requests.map((request) => request.url.queryParameters['m']),
+        ['first', 'second', 'first']);
+  });
+
+  testWidgets('a failed token read can be retried on a later rebuild',
+      (tester) async {
+    var reads = 0;
+    when(() => configuration.apiToken).thenAnswer((_) async {
+      if (++reads == 1) throw StateError('temporary storage failure');
+      return 'session-token';
+    });
+    Widget page() => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+              mediaUrls: const [
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+              ],
+              configuration: configuration,
+              client: imageClient,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(reads, 2);
+    expect(requests, hasLength(1));
+  });
+
+  testWidgets('changing from a borrowed client does not close that client',
+      (tester) async {
+    final borrowed = _DelayedClient();
+    Widget page(http.Client? client) => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+              mediaUrls: const [
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+              ],
+              configuration: configuration,
+              client: client,
+            ),
+          ),
+        );
+    await tester.pumpWidget(page(borrowed));
+    await tester.pump();
+    expect(borrowed.request, isNotNull);
+    await tester.pumpWidget(page(null));
+    borrowed.response.complete(http.StreamedResponse(Stream.value(png), 200));
+    await tester.pumpAndSettle();
+    expect(borrowed.closes, 0);
+  });
+
+  testWidgets('an oversized image is rejected before reading its body',
+      (tester) async {
+    var canceled = false;
+    final body = StreamController<List<int>>(onCancel: () => canceled = true);
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 200,
+        contentLength: 8 * 1024 * 1024 + 1));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    expect(canceled, isTrue);
+  });
+
+  testWidgets('a stream without content length is also size-limited',
+      (tester) async {
+    final oversized = Uint8List(8 * 1024 * 1024 + 1)
+      ..setRange(0, png.length, png);
+    final client =
+        _ResponseClient(http.StreamedResponse(Stream.value(oversized), 200));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    await tester
+        .runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+    await tester.pumpAndSettle();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    expect(find.byType(Image), findsNothing);
+  });
+
+  testWidgets('a stalled image request times out and shows a fallback',
+      (tester) async {
+    final client = _DelayedClient();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(client.request, isNotNull);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+  });
+
+  testWidgets('unmounting an image cancels its outstanding request',
+      (tester) async {
+    final client = _DelayedClient();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    final request = client.request;
+    expect(request, isA<http.AbortableRequest>());
+    var aborted = false;
+    (request! as http.AbortableRequest)
+        .abortTrigger!
+        .then((_) => aborted = true);
+    await tester.pumpWidget(const MaterialApp(home: SizedBox()));
+    await tester.pump();
+    expect(aborted, isTrue);
+    expect(client.closes, 0);
+  });
+
+  testWidgets('a redirect releases the unused response stream', (tester) async {
+    var canceled = false;
+    final body = StreamController<List<int>>(onCancel: () => canceled = true);
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 302,
+        headers: {'location': 'https://other.example/collect'}));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(canceled, isTrue);
   });
 
   testWidgets(

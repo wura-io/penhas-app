@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
@@ -247,6 +248,27 @@ void main() {
         verify(() => localStorage.delete(offlineHashKey)).called(1);
       },
     );
+
+    test('logout invalidates session even when later cleanup fails', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      when(() => localStorage.delete(apiTokenKey)).thenAnswer((_) async {});
+      when(() => localStorage.delete(offlineHashKey))
+          .thenThrow(StateError('hash cleanup failed'));
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      var changes = 0;
+      (appConfiguration as Listenable).addListener(() => changes++);
+
+      await expectLater(appConfiguration.logout(), throwsStateError);
+      expect(changes, 1);
+      verify(() => localStorage.delete(apiTokenKey)).called(1);
+    });
   });
 }
 

@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 
 import 'package:flutter/material.dart';
@@ -22,9 +23,19 @@ class TweetMediaImages extends StatefulWidget {
 }
 
 class _TweetMediaImagesState extends State<TweetMediaImages> {
+  static const _maxImageBytes = 8 * 1024 * 1024;
+  static const _imageTimeout = Duration(seconds: 15);
   String? _sessionToken;
   final _images = <String, Future<Uint8List?>>{};
+  final _requests = <String, Completer<void>>{};
   Future<String?>? _token;
+
+  void _abortRequests() {
+    for (final request in _requests.values) {
+      if (!request.isCompleted) request.complete();
+    }
+    _requests.clear();
+  }
 
   @override
   void initState() {
@@ -38,6 +49,7 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
   void didUpdateWidget(covariant TweetMediaImages oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.configuration != widget.configuration) {
+      _abortRequests();
       if (oldWidget.configuration is Listenable) {
         (oldWidget.configuration as Listenable).removeListener(_refreshSession);
       }
@@ -48,10 +60,15 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
       _sessionToken = null;
       _images.clear();
     }
+    if (oldWidget.client != widget.client) {
+      _abortRequests();
+      _images.clear();
+    }
   }
 
   void _refreshSession() {
     setState(() {
+      _abortRequests();
       _token = null;
       _sessionToken = null;
       _images.clear();
@@ -60,6 +77,7 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
 
   @override
   void dispose() {
+    _abortRequests();
     if (widget.configuration is Listenable) {
       (widget.configuration as Listenable).removeListener(_refreshSession);
     }
@@ -67,18 +85,40 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
   }
 
   Future<Uint8List?> _load(String url, String token) async {
-    final client = widget.client ?? http.Client();
+    final borrowedClient = widget.client;
+    final client = borrowedClient ?? http.Client();
+    final abort = Completer<void>();
+    _requests[url] = abort;
+    final timeout = Timer(_imageTimeout, () {
+      if (!abort.isCompleted) abort.complete();
+    });
     try {
-      final request = http.Request('GET', Uri.parse(url))
+      final request = http.AbortableRequest('GET', Uri.parse(url),
+          abortTrigger: abort.future)
         ..followRedirects = false
         ..headers['X-Api-Key'] = token;
-      final response = await client.send(request);
-      if (response.statusCode != 200) return null;
-      return Uint8List.fromList(await response.stream.toBytes());
+      final response = await client.send(request).timeout(_imageTimeout);
+      if (response.statusCode != 200 ||
+          (response.contentLength != null &&
+              response.contentLength! > _maxImageBytes)) {
+        unawaited(response.stream.listen((_) {}).cancel());
+        return null;
+      }
+      final bytes = BytesBuilder(copy: false);
+      await for (final chunk in response.stream) {
+        if (abort.isCompleted || bytes.length + chunk.length > _maxImageBytes) {
+          if (!abort.isCompleted) abort.complete();
+          return null;
+        }
+        bytes.add(chunk);
+      }
+      return abort.isCompleted ? null : bytes.takeBytes();
     } catch (_) {
       return null;
     } finally {
-      if (widget.client == null) client.close();
+      timeout.cancel();
+      if (identical(_requests[url], abort)) _requests.remove(url);
+      if (borrowedClient == null) client.close();
     }
   }
 
@@ -110,16 +150,24 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
         })
         .whereType<String>()
         .toList();
+    for (final url
+        in _images.keys.where((url) => !trusted.contains(url)).toList()) {
+      final request = _requests.remove(url);
+      if (request != null && !request.isCompleted) request.complete();
+      _images.remove(url);
+    }
     if (trusted.isEmpty) return const SizedBox.shrink();
 
     return FutureBuilder<String?>(
       future: _token ??= configuration.apiToken,
       builder: (context, snapshot) {
+        if (snapshot.hasError) _token = null;
         final token = snapshot.connectionState == ConnectionState.done
             ? snapshot.data
             : null;
         if (_sessionToken != token) {
           _sessionToken = token;
+          _abortRequests();
           _images.clear();
         }
         return Column(
