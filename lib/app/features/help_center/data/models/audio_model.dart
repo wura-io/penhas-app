@@ -35,15 +35,25 @@ class _AudioModelParseData {
     final isRequestGranted =
         (int.tryParse(meta['request_granted'].toString()) ?? 0) == 1;
     final id = data['event_id'];
-    final createdAt = _AudioModelParseData.parseDate(
-      (data['capture_started_at'] ?? data['last_cliente_created_at']) as String,
-    );
+    final captureStartedAt = data['capture_started_at'];
+    final lastCreatedAt = data['last_cliente_created_at'];
+    final createdAt = (captureStartedAt is String
+            ? _AudioModelParseData.parseDate(captureStartedAt)
+            : null) ??
+        (lastCreatedAt is String
+            ? _AudioModelParseData.parseDate(lastCreatedAt)
+            : null);
+    final number = data['recording_number'];
 
     return AudioEntity(
       id: id as String?,
       audioDuration: data['audio_duration'] as String?,
       createdAt: createdAt,
-      recordingNumber: data['recording_number'] as int?,
+      recordingNumber: number is int
+          ? number
+          : number is String
+              ? int.tryParse(number)
+              : null,
       canPlay: canPlay,
       isRequested: isRequested,
       isRequestGranted: isRequestGranted,
@@ -52,7 +62,8 @@ class _AudioModelParseData {
 
   static DateTime? parseDate(String date) {
     String utcDate = date;
-    if (!utcDate.endsWith('Z')) {
+    if (!RegExp(r'(Z|[+-]\d{2}:\d{2})$', caseSensitive: false)
+        .hasMatch(utcDate)) {
       utcDate = '${utcDate}Z';
     }
     try {

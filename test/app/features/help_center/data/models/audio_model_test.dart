@@ -20,6 +20,39 @@ void main() {
       expect(audio.createdAt, DateTime.parse('2020-08-15T17:20:00Z').toLocal());
     });
 
+    test('accepts an explicit timezone on the first-segment time', () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = '2020-08-15T17:20:00+00:00';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:20:00Z').toLocal());
+    });
+
+    test('invalid first-segment time falls back to legacy event time',
+        () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = 'invalid';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:23:06Z').toLocal());
+    });
+
+    for (final input in ['7', 'not-an-integer']) {
+      test('optional recording number $input does not reject the audio list',
+          () async {
+        final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+        final data = (json['rows'] as List<dynamic>).first['data'];
+        data['recording_number'] = input;
+
+        final audios = AudioModel.fromJson(json).audioList;
+        expect(audios.length, 2);
+        expect(audios.first.recordingNumber, input == '7' ? 7 : isNull);
+        expect(audios.last.id, isNotEmpty);
+      });
+    }
+
     test('should return a valid list of AudioEntity from a valid Json',
         () async {
       // arrange
