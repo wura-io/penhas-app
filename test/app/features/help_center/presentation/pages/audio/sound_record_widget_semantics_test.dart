@@ -217,6 +217,38 @@ void main() {
     }
   });
 
+  testWidgets('112dp label stays outside the circle and is not a Tab stop',
+      (tester) async {
+    var stops = 0;
+    tester.view.physicalSize = const Size(112, 720);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          SoundRecordWidget(
+            audioActivity: AudioActivity('00:05:50', 0, status: 'interrupted'),
+            onPressed: () => stops++,
+          ),
+        ]),
+      ),
+    ));
+    expect(tester.takeException(), isNull);
+    final circle = tester.getRect(find.byType(Ink));
+    final label = find.text('Parar gravação');
+    expect(tester.getRect(label).top, greaterThanOrEqualTo(circle.bottom));
+    final labelButton = tester.widget<InkWell>(
+        find.ancestor(of: label, matching: find.byType(InkWell)));
+    expect(labelButton.canRequestFocus, isFalse);
+    await tester.tap(label.hitTestable());
+    expect(stops, 1);
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    expect(stops, 2);
+  });
+
   testWidgets('recording pulse grows and still clears the pause button',
       (tester) async {
     await tester.pumpWidget(MaterialApp(

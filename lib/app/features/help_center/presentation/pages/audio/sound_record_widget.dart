@@ -71,8 +71,9 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     return LayoutBuilder(builder: (context, constraints) {
       final narrow = desiredDiameter > constraints.maxWidth;
       final diameter = narrow ? constraints.maxWidth : desiredDiameter;
-      final compact =
-          diameter < 42 + MediaQuery.textScalerOf(context).scale(14) * 3 * 1.4;
+      final compact = diameter <
+          (42 + MediaQuery.textScalerOf(context).scale(14) * 3 * 1.4)
+              .clamp(160.0, double.infinity);
       final duration = Semantics(
         container: true,
         identifier: 'audio-duration',
@@ -143,6 +144,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
             if (canStop && compact)
               InkWell(
                 excludeFromSemantics: true,
+                canRequestFocus: false,
                 onTap: widget.onPressed,
                 child: const ExcludeSemantics(
                   child: Text('Parar gravação',
