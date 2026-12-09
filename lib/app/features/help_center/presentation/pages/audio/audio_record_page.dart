@@ -28,12 +28,15 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   bool _stopping = false;
   bool _startFailed = false;
   bool _stopFailed = false;
+  Future<void>? _starting;
   AudioRecordController get controller => widget.controller;
 
   Future<void> _stopRecording() async {
     if (_stopping) return;
     _stopping = true;
     try {
+      await _starting;
+      if (!mounted) return;
       if (_startFailed || _stopFailed) {
         await controller.closeWithoutSaving();
       } else {
@@ -60,19 +63,8 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
-      try {
-        await controller.startAudioRecord();
-      } catch (_) {
-        if (!mounted) return;
-        setState(() {
-          _startFailed = true;
-          _audioActivity = AudioActivity('', 0, status: 'error');
-        });
-        showSnackBar(
-            scaffoldKey: _scaffoldKey,
-            message: 'Não foi possível iniciar a gravação.');
-      }
+    WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
+      _starting = _beginRecording();
     });
 
     _streamSubscription = controller.audioActivity.listen((event) {
@@ -92,6 +84,21 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       if (!mounted) return;
       setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
     });
+  }
+
+  Future<void> _beginRecording() async {
+    try {
+      await controller.startAudioRecord();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _startFailed = true;
+        _audioActivity = AudioActivity('', 0, status: 'error');
+      });
+      showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Não foi possível iniciar a gravação.');
+    }
   }
 
   @override

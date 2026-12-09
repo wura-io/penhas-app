@@ -14,6 +14,42 @@ class _Controller extends Mock implements AudioRecordController {}
 class _Navigator extends Mock implements IModularNavigator {}
 
 void main() {
+  for (final succeeds in [true, false]) {
+    testWidgets(
+        'stop during pending start ${succeeds ? 'waits to save' : 'exits without confirmation'}',
+        (tester) async {
+      final controller = _Controller();
+      final navigator = _Navigator();
+      Modular.navigatorDelegate = navigator;
+      final starting = Completer<void>();
+      when(() => controller.audioActivity)
+          .thenAnswer((_) => const Stream<AudioActivity>.empty());
+      when(() => controller.startAudioRecord())
+          .thenAnswer((_) => starting.future);
+      when(() => controller.stopAudioRecord()).thenAnswer((_) async {});
+      when(() => controller.closeWithoutSaving())
+          .thenAnswer((_) async => navigator.pop(false));
+      await tester.pumpWidget(
+          MaterialApp(home: AudioRecordPage(controller: controller)));
+      await tester.pump();
+
+      await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+      await tester.pump();
+      verifyNever(() => controller.stopAudioRecord());
+      if (succeeds) {
+        starting.complete();
+        await tester.pump();
+        verify(() => controller.stopAudioRecord()).called(1);
+        verifyNever(() => navigator.pop(false));
+      } else {
+        starting.completeError(StateError('permission denied'));
+        await tester.pump();
+        verifyNever(() => controller.stopAudioRecord());
+        verify(() => navigator.pop(false)).called(1);
+      }
+    });
+  }
+
   testWidgets('failed confirmation hides saved label and keeps recovery alert',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();
