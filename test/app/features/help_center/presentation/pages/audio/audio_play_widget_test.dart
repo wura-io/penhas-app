@@ -48,7 +48,8 @@ void main() {
         tester,
         AudioPlayTileEntity(
           audio: audio(createdAt: captured, recordingNumber: 3),
-          description: 'Aguardando autorização para realizar o download do áudio',
+          description:
+              'Aguardando autorização para realizar o download do áudio',
           onPlayAudio: (_) {},
           onActionSheet: (_) {},
         ),
