@@ -65,69 +65,93 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
       _ => 'Iniciando gravação',
     };
     return Center(
-      child: Semantics(
-        identifier: 'audio-stop',
-        label: status == 'recording' ? 'Encerrar gravação' : 'Fechar gravação',
-        button: true,
-        // The tap lives here, and InkWell is kept out of the semantics tree:
-        // its own node would absorb the duration/state children and the
-        // `e2e/maestro` flows would only see this label.
-        onTap: () => widget.onPressed?.call(),
-        explicitChildNodes: true,
-        child: InkWell(
-          excludeFromSemantics: true,
-          onTap: () => widget.onPressed?.call(),
-          child: Ink(
-            width: 200,
-            height: 200,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: DesignSystemColors.easterPurple,
-              boxShadow: status != 'recording'
-                  ? []
-                  : [
-                      for (int i = 1; i <= 5; i++)
-                        BoxShadow(
-                          color: DesignSystemColors.easterPurple.withValues(
-                              alpha: _animationController.value / 2),
-                          spreadRadius: i * _animation.value as double,
-                        )
-                    ],
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                const Icon(
-                  Icons.mic,
-                  color: Colors.white,
-                  size: 42,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Semantics(
+            identifier: 'audio-stop',
+            label:
+                status == 'recording' ? 'Encerrar gravação' : 'Fechar gravação',
+            button: true,
+            // The tap lives here, and InkWell is kept out of the semantics tree:
+            // its own node would absorb the duration/state children and the
+            // `e2e/maestro` flows would only see this label.
+            onTap: () => widget.onPressed?.call(),
+            explicitChildNodes: true,
+            child: InkWell(
+              excludeFromSemantics: true,
+              onTap: () => widget.onPressed?.call(),
+              child: Ink(
+                width: 200,
+                height: 200,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: DesignSystemColors.easterPurple,
+                  boxShadow: status != 'recording'
+                      ? []
+                      : [
+                          for (int i = 1; i <= 5; i++)
+                            BoxShadow(
+                              color: DesignSystemColors.easterPurple.withValues(
+                                  alpha: _animationController.value / 2),
+                              spreadRadius: i * _animation.value as double,
+                            )
+                        ],
                 ),
-                Semantics(
-                  container: true,
-                  identifier: 'audio-duration',
-                  child: Text(
-                    widget.audioActivity?.time ?? '',
-                    style: const TextStyle(
-                      fontFamily: 'Lato',
-                      fontSize: 35.0,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    const Icon(
+                      Icons.mic,
                       color: Colors.white,
-                      fontWeight: FontWeight.normal,
+                      size: 42,
                     ),
-                  ),
+                    Semantics(
+                      container: true,
+                      identifier: 'audio-duration',
+                      child: Text(
+                        widget.audioActivity?.time ?? '',
+                        style: const TextStyle(
+                          fontFamily: 'Lato',
+                          fontSize: 35.0,
+                          color: Colors.white,
+                          fontWeight: FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                    if (status != 'paused')
+                      Semantics(
+                        container: true,
+                        identifier: 'audio-state-$status',
+                        liveRegion: true,
+                        child: Text(label,
+                            textAlign: TextAlign.center,
+                            style: const TextStyle(
+                                color: Colors.white, fontSize: 14)),
+                      ),
+                  ],
                 ),
-                Semantics(
-                  container: true,
-                  identifier: 'audio-state-$status',
-                  liveRegion: true,
-                  child: Text(label,
-                      textAlign: TextAlign.center,
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 14)),
-                ),
-              ],
+              ),
             ),
           ),
-        ),
+          if (status == 'paused')
+            Padding(
+              padding: const EdgeInsets.only(top: 8),
+              child: Semantics(
+                container: true,
+                identifier: 'audio-state-paused',
+                liveRegion: true,
+                child: Text(
+                  label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                    color: DesignSystemColors.easterPurple,
+                    fontSize: 14,
+                  ),
+                ),
+              ),
+            ),
+        ],
       ),
     );
   }

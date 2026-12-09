@@ -162,7 +162,14 @@ class NativeAudioRecordServices extends AudioPermissionServices
   }
 
   @override
-  Future<void> stop() => _native.stop();
+  Future<void> stop() async {
+    await _native.stop();
+    final terminal = await _native.getState();
+    if (terminal['state'] != 'stopped') {
+      throw StateError('Recording finalization was not confirmed');
+    }
+  }
+
   @override
   Future<void> dispose() async {
     await _subscription?.cancel();

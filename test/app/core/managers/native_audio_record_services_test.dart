@@ -43,6 +43,30 @@ void main() {
     messenger.setMockMethodCallHandler(events, null);
   });
 
+  for (final state in ['stopped', 'failed']) {
+    test('stop checks the terminal $state rather than only the method reply',
+        () async {
+      final calls = <String>[];
+      messenger.setMockMethodCallHandler(methods, (call) async {
+        calls.add(call.method);
+        if (call.method == 'stop') return null;
+        if (call.method == 'getState') return {'state': state};
+        throw StateError('Unexpected native call: ${call.method}');
+      });
+      final recorder = _GrantedRecorder();
+      try {
+        if (state == 'failed') {
+          await expectLater(recorder.stop(), throwsStateError);
+        } else {
+          await recorder.stop();
+        }
+        expect(calls, ['stop', 'getState']);
+      } finally {
+        await recorder.dispose();
+      }
+    });
+  }
+
   for (final recoveredState in ['stopped', 'needs_user_action']) {
     test('starts a new recording offline after $recoveredState', () async {
       final calls = <String>[];

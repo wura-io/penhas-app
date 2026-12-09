@@ -25,7 +25,27 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AudioActivity? _audioActivity;
   StreamSubscription? _streamSubscription;
+  bool _stopping = false;
   AudioRecordController get controller => widget.controller;
+
+  Future<void> _stopRecording() async {
+    if (_stopping) return;
+    _stopping = true;
+    try {
+      await controller.stopAudioRecord();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _audioActivity =
+          AudioActivity(_audioActivity?.time ?? '', 0, status: 'failed'));
+      showSnackBar(
+        scaffoldKey: _scaffoldKey,
+        message:
+            'Não foi possível salvar a gravação. Verifique o armazenamento e tente novamente.',
+      );
+    } finally {
+      _stopping = false;
+    }
+  }
 
   @override
   void initState() {
@@ -67,7 +87,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        controller.stopAudioRecord();
+        await _stopRecording();
       },
       child: Scaffold(
         key: _scaffoldKey,
@@ -80,10 +100,10 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
             padding: const EdgeInsets.all(24),
             children: [
               SizedBox(
-                height: 280,
+                height: _audioActivity?.status == 'paused' ? 340 : 280,
                 child: SoundRecordWidget(
                   audioActivity: _audioActivity,
-                  onPressed: () async => controller.stopAudioRecord(),
+                  onPressed: () => _stopRecording(),
                 ),
               ),
               AudioRecordControls(activity: _audioActivity),

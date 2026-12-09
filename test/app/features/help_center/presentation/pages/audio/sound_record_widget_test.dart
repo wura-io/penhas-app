@@ -4,6 +4,42 @@ import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
 
 void main() {
+  testWidgets('paused instruction fits at 200 percent text scale',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      child: SoundRecordWidget(
+        audioActivity: AudioActivity('00:12', 0, status: 'paused'),
+        onPressed: () {},
+      ),
+    ))));
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Gravação interrompida. Pare e inicie uma nova gravação.'),
+        findsOneWidget);
+  });
+
+  testWidgets('paused instruction does not activate the stop control',
+      (tester) async {
+    var stops = 0;
+    await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+            body: SoundRecordWidget(
+                audioActivity: AudioActivity('00:12', 0, status: 'paused'),
+                onPressed: () => stops++))));
+    await tester.tap(
+        find.text('Gravação interrompida. Pare e inicie uma nova gravação.'));
+    expect(stops, 0);
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    expect(stops, 1);
+  });
+
   testWidgets('resumed recording keeps gap metadata out of the user screen',
       (tester) async {
     final activity =
