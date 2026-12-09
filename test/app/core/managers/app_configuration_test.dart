@@ -692,6 +692,46 @@ void main() {
       expect(notifications, 2);
     });
 
+    test('two logouts await final cleanup after invalidating an active token',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _BlockedMarkerDeletionStorage()
+        ..data[apiTokenKey] = 'previous-session';
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+          storage: storage,
+          hive: mockHive,
+          flutterBackgroundService: MockBackgroundService());
+      var notifications = 0;
+      configuration.addListener(() => notifications++);
+
+      final first = configuration.logout();
+      final second = configuration.logout();
+      await storage.deletionStarted.future.timeout(const Duration(seconds: 1));
+      var firstSettled = false;
+      var secondSettled = false;
+      first.then((_) => firstSettled = true);
+      second.then((_) => secondSettled = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(await configuration.apiToken, isEmpty);
+      expect(notifications, 1);
+      expect(firstSettled, isFalse);
+      expect(secondSettled, isFalse);
+
+      storage.allowDeletion.complete();
+      await Future.wait([first, second]);
+      verify(() => mockHive.deleteFromDisk()).called(1);
+      expect(notifications, 1);
+      expect(storage.data[cleanupPendingKey], isNull);
+    });
+
     test('a logout queued after login removes the newly saved token', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
@@ -808,6 +848,20 @@ class _RejectTokenDeleteStorage extends _MemoryStorage {
   Future<void> delete(String key) async {
     if (key == 'br.com.penhas.tokenServer') {
       throw StateError('token removal denied');
+    }
+    await super.delete(key);
+  }
+}
+
+class _BlockedMarkerDeletionStorage extends _MemoryStorage {
+  final deletionStarted = Completer<void>();
+  final allowDeletion = Completer<void>();
+
+  @override
+  Future<void> delete(String key) async {
+    if (key == 'br.com.penhas.logoutCleanupPending') {
+      deletionStarted.complete();
+      await allowDeletion.future;
     }
     await super.delete(key);
   }
