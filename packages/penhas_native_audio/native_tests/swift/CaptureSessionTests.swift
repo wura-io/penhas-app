@@ -3,6 +3,24 @@ import CryptoKit
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
+    func testPartialInitializationQuarantinesPersistedStartingSession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation, owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        let store = try EvidenceStore(root: root, beforeWrite: { kind in
+            if kind == "transition_cleanup" { throw StoreError.invalid }
+        }, signedJournal: { _, _ in journal })
+        let session = UUID().uuidString
+
+        XCTAssertThrowsError(try CaptureSession(store: store, owner: "a", session: session,
+            sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10))
+        XCTAssertEqual(try store.session(session, owner: "a").state, "needs_user_action")
+        XCTAssertTrue(try store.recoveryIssues().contains { $0.reason == "signed_transition_uncertain" })
+    }
+
     func testStopBeforeFirstSampleCannotBeConfirmedAsSaved() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
