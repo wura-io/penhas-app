@@ -11,9 +11,7 @@ void main() {
       home: EvidenceExportPage(
           export: (_) async => EvidenceExportOutcome.dismissed),
     ));
-    expect(
-        find.textContaining('Toque no botão para baixar'),
-        findsOneWidget);
+    expect(find.textContaining('Toque no botão para baixar'), findsOneWidget);
     expect(find.textContaining('depois escolha onde salvar'), findsOneWidget);
     expect(find.textContaining('já confirmados pelo servidor'), findsOneWidget);
     expect(find.textContaining('horários dos trechos'), findsOneWidget);
