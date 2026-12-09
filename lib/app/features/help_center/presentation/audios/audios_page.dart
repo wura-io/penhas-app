@@ -41,7 +41,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   final GlobalKey<RefreshIndicatorState> _refreshIndicatorKey =
       GlobalKey<RefreshIndicatorState>();
   final ValueNotifier<String?> _sheetErrorMessage = ValueNotifier(null);
-  AudioErrorNotice? _queuedError;
+  final List<AudioErrorNotice> _queuedErrors = [];
 
   AudiosController get controller => widget.controller;
 
@@ -71,6 +71,17 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       _showActionSheet(),
       _showAudioPlayStatus()
     ];
+    if (_queuedErrors.isNotEmpty) _scheduleQueuedErrors();
+  }
+
+  void _scheduleQueuedErrors() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!_isVisible || _selectingAudioMenu != null) return;
+      for (final error in _queuedErrors) {
+        showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
+      }
+      _queuedErrors.clear();
+    });
   }
 
   @override
@@ -190,16 +201,18 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       if (error == null) return;
       if (_selectingAudioMenu != null) {
         if (error.fromAudio &&
-            error.audioId != null &&
-            error.audioId == _selectingAudioMenu?.id) {
+            (error.audioId != null &&
+                    error.audioId == _selectingAudioMenu?.id ||
+                identical(error.audio, _selectingAudioMenu))) {
           _sheetErrorMessage.value = error.message;
         } else {
-          _queuedError = error;
+          _queuedErrors.add(error);
         }
         return;
       }
-      if (!_isVisible) return;
-      showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
+      if (!_isVisible && _deleting) return;
+      _queuedErrors.add(error);
+      _scheduleQueuedErrors();
     });
   }
 
@@ -228,8 +241,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         actionSheet: (audio) {
           final error = controller.lastError;
           _sheetErrorMessage.value = error?.fromAudio == true &&
-                  error?.audioId != null &&
-                  error?.audioId == audio.id
+                  (error?.audioId != null && error?.audioId == audio.id ||
+                      identical(error?.audio, audio))
               ? error!.message
               : null;
           setState(() {
@@ -303,6 +316,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         ],
       ),
     );
+    _scheduleQueuedErrors();
     if (confirmed != true || !mounted || _deleting) return;
     _deleting = true;
     try {
@@ -319,8 +333,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
           message: 'Áudio apagado, mas não foi possível atualizar a lista.',
         );
       }
-    } catch (_) {
-      if (_isVisible && (controller.errorMessage?.isEmpty ?? true)) {
+    } catch (error) {
+      if (_isVisible && error is! AudioDeleteFailure) {
         showSnackBar(
           scaffoldKey: _scaffoldKey,
           message: 'Não foi possível apagar o áudio. Tente novamente.',
@@ -364,6 +378,11 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
                               liveRegion: true,
                               child: Text(error!)),
                         ),
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text(
+                            'Para solicitar o download do áudio, entre em contato com o PenhaS pelo chat ou e-mail penhas@azmina.com.br.'),
+                      ),
                       if (audio.id != null)
                         ListTile(
                           leading: const Icon(Icons.ios_share),
@@ -402,15 +421,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       setState(() => _selectingAudioMenu = null);
       _sheetErrorMessage.value = null;
       controller.actionSheetState = const AudioTileAction.initial();
-      final queued = _queuedError;
-      _queuedError = null;
-      if (queued != null) {
-        WidgetsBinding.instance.addPostFrameCallback((_) {
-          if (_isVisible) {
-            showSnackBar(scaffoldKey: _scaffoldKey, message: queued.message);
-          }
-        });
-      }
+      _scheduleQueuedErrors();
     });
   }
 

@@ -27,12 +27,19 @@ class AudioDeleteRefreshFailure implements Exception {
   final Object? cause;
 }
 
-class AudioErrorNotice {
-  const AudioErrorNotice(this.message, {this.audioId, this.fromAudio = false});
+class AudioDeleteFailure implements Exception {
+  AudioDeleteFailure(this.message);
 
   final String message;
-  final String? audioId;
-  final bool fromAudio;
+}
+
+class AudioErrorNotice {
+  const AudioErrorNotice(this.message, {this.audio});
+
+  final String message;
+  final AudioEntity? audio;
+  String? get audioId => audio?.id;
+  bool get fromAudio => audio != null;
 }
 
 class AudiosController extends _AudiosControllerBase with _$AudiosController {
@@ -60,6 +67,8 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   Completer<void>? _superseded;
   List<AudioPlayTileEntity> _lastPendingTiles = [];
   bool _disposed = false;
+  bool _deleteRefreshPending = false;
+  bool _listenerRefreshQueued = false;
 
   @observable
   ObservableFuture<Either<Failure, AudioModel>>? _fetchProgress;
@@ -75,8 +84,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   void publishError(String message, {AudioEntity? audio}) {
     errorMessage = message;
-    lastError =
-        AudioErrorNotice(message, audioId: audio?.id, fromAudio: audio != null);
+    lastError = AudioErrorNotice(message, audio: audio);
   }
 
   @observable
@@ -200,15 +208,22 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       (failure) async {
         final message = mapFailureMessage(failure);
         publishError(message);
-        throw StateError(message);
+        throw AudioDeleteFailure(message);
       },
       (session) async {
+        _deleteRefreshPending = true;
         try {
           _reloadPage();
           if (!await _awaitLatestReload()) throw AudioDeleteRefreshFailure();
         } catch (error) {
           if (error is AudioDeleteRefreshFailure) rethrow;
           throw AudioDeleteRefreshFailure(error);
+        } finally {
+          _deleteRefreshPending = false;
+          if (_listenerRefreshQueued) {
+            _listenerRefreshQueued = false;
+            if (!_disposed) _refreshFromListener();
+          }
         }
       },
     );
@@ -238,6 +253,10 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   }
 
   void _refreshFromListener() {
+    if (_deleteRefreshPending) {
+      _listenerRefreshQueued = true;
+      return;
+    }
     unawaited(loadPage());
   }
 

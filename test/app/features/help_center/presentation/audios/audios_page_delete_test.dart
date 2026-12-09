@@ -93,7 +93,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.tap(find.byTooltip('Mais opções'));
     await tester.pumpAndSettle();
-    expect(find.textContaining('Para solicitar o download'), findsNothing);
+    expect(find.textContaining('Para solicitar o download'), findsOneWidget);
     await tester.tap(find.text('Apagar'));
     await tester.pumpAndSettle();
   }
@@ -402,6 +402,61 @@ void main() {
         find.text('Não foi possível atualizar as gravações.'), findsOneWidget);
   });
 
+  testWidgets('independent errors are queued while options are open',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+
+    controller.publishError('Falha da primeira gravação');
+    await tester.pump();
+    controller.publishError('Falha da segunda gravação');
+    await tester.pump();
+    Navigator.of(tester.element(find.byType(BottomSheet))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Falha da primeira gravação'), findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first))
+        .hideCurrentSnackBar();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Falha da segunda gravação'), findsOneWidget);
+  });
+
+  testWidgets('error during deletion confirmation appears after cancellation',
+      (tester) async {
+    await openDelete(tester);
+    controller.publishError('Falha durante confirmação');
+    await tester.pump();
+    expect(find.text('Falha durante confirmação'), findsNothing);
+
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(find.text('Falha durante confirmação'), findsOneWidget);
+    verifyNever(() => repository.delete(any()));
+  });
+
+  testWidgets('queued error returns after visiting evidence export',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    controller.publishError('Falha durante exportação');
+    await tester.pump();
+    await tester.tap(find.text('Exportar evidências'));
+    await tester.pumpAndSettle();
+    expect(find.text('Baixar e salvar ou compartilhar'), findsOneWidget);
+    expect(find.text('Falha durante exportação'), findsNothing);
+
+    Navigator.of(tester.element(find.text('Baixar e salvar ou compartilhar')))
+        .pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Falha durante exportação'), findsOneWidget);
+  });
+
   testWidgets('global error is not attributed to an audio without an ID',
       (tester) async {
     recordings = [
@@ -434,6 +489,61 @@ void main() {
         find.text('Não foi possível atualizar as gravações.'), findsOneWidget);
   });
 
+  testWidgets('audio without ID shows its own playback failure in its options',
+      (tester) async {
+    recordings = [
+      AudioEntity(
+        id: null,
+        audioDuration: '0m15s',
+        createdAt: DateTime(2026, 12, 8, 14, 44),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false,
+      ),
+    ];
+    final playback = Completer<Either<Failure, AudioEntity>>();
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) => playback.future);
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    playback.complete(left(ServerFailure()));
+    await tester.pumpAndSettle();
+
+    const message =
+        'O servidor está com problema neste momento, tente novamente.';
+    expect(
+        find.descendant(
+            of: find.byType(BottomSheet), matching: find.text(message)),
+        findsOneWidget);
+  });
+
+  testWidgets('non-exportable recording offers a contact alternative',
+      (tester) async {
+    recordings = [
+      AudioEntity(
+        id: null,
+        audioDuration: '0m15s',
+        createdAt: DateTime(2026, 12, 8, 14, 44),
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      ),
+    ];
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+
+    expect(find.textContaining('penhas@azmina.com.br'), findsOneWidget);
+    expect(find.text('Exportar evidências'), findsNothing);
+  });
+
   testWidgets('delete failure is not attributed to an in-flight playback',
       (tester) async {
     final playback = Completer<Either<Failure, AudioEntity>>();
@@ -459,6 +569,40 @@ void main() {
 
     expect(controller.lastError?.fromAudio, isFalse);
     expect(controller.lastError?.audioId, isNull);
+  });
+
+  testWidgets('unexpected delete exception is not hidden by playback failure',
+      (tester) async {
+    final deleted = Completer<Either<Failure, ValidField>>();
+    final playback = Completer<Either<Failure, AudioEntity>>();
+    when(() => repository.delete(any())).thenAnswer((_) => deleted.future);
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) => playback.future);
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+
+    playback.complete(left(ServerFailure()));
+    await tester.pump();
+    deleted.completeError(StateError('repository unavailable'));
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+        find.text(
+            'O servidor está com problema neste momento, tente novamente.'),
+        findsOneWidget);
+    ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first))
+        .hideCurrentSnackBar();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(find.text('Não foi possível apagar o áudio. Tente novamente.'),
+        findsOneWidget);
   });
 
   testWidgets('deleted on server but refresh failed shows an accurate warning',

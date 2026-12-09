@@ -138,7 +138,12 @@ void main() {
       when(() => audiosRepository.delete(any()))
           .thenAnswer((_) async => left(ServerFailure()));
 
-      await expectLater(sut.delete(audioReference), throwsStateError);
+      await expectLater(
+          sut.delete(audioReference),
+          throwsA(isA<AudioDeleteFailure>().having(
+              (failure) => failure.message,
+              'message',
+              'O servidor está com problema neste momento, tente novamente.')));
       expect(loadedTiles(sut.currentState), hasLength(1));
       verifyNever(() => audiosRepository.fetch());
     });
@@ -422,6 +427,46 @@ void main() {
           observedErrors, contains('Não foi possível atualizar as gravações.'));
       sut.dispose();
       await updates.close();
+    });
+
+    test('repeated upload updates cannot postpone a completed deletion',
+        () async {
+      const nativeEvents = MethodChannel('penhas/evidence/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(nativeEvents, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(nativeEvents, null));
+      final updates = StreamController<TaskUpdate>.broadcast();
+      addTearDown(updates.close);
+      when(() => audioSyncManager.updates).thenAnswer((_) => updates.stream);
+      when(() => audioPlayServices.dispose()).thenAnswer((_) async {});
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      final first = Completer<Either<Failure, AudioModel>>();
+      final after = Completer<Either<Failure, AudioModel>>();
+      var fetches = 0;
+      when(() => audiosRepository.fetch())
+          .thenAnswer((_) => ++fetches == 1 ? first.future : after.future);
+      sut.initUpdatesListener();
+      addTearDown(sut.dispose);
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audiosRepository.fetch());
+      for (var i = 0; i < 3; i++) {
+        updates.add(TaskStatusUpdate(
+            UploadTask(
+                taskId: 'chunk-$i',
+                filename: 'audio.aac',
+                url: 'https://example.test/upload'),
+            TaskStatus.complete));
+        await Future<void>.delayed(Duration.zero);
+      }
+      first.complete(right(const AudioModel(audioList: [], message: '')));
+      try {
+        await deletion.timeout(const Duration(milliseconds: 250));
+        expect(fetches, 2);
+      } finally {
+        after.complete(right(const AudioModel(audioList: [], message: '')));
+      }
     });
 
     test('a successful delete with failed reload reports incomplete refresh',
