@@ -1,5 +1,6 @@
 package br.com.penhas.evidence
 
+import android.media.AudioRecord
 import android.os.Looper
 import androidx.test.core.app.ApplicationProvider
 import br.com.penhas.evidence.core.CaptureSession
@@ -11,9 +12,12 @@ import java.security.Signature
 import java.security.interfaces.ECPublicKey
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -23,7 +27,7 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class RecordingStopResultTest {
-    @Test fun transitionCleanupFailureRejectsStopEvenWhenStateWasPersisted() {
+    private fun capture(beforeWrite: (String) -> Unit = {}): Pair<EvidenceStore, CaptureSession> {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val root = File(context.cacheDir, "recording-stop-${UUID.randomUUID()}")
         val session = UUID.randomUUID().toString()
@@ -40,11 +44,51 @@ class RecordingStopResultTest {
                 initSign(pair.private); update(it); sign()
             }
         })
-        var failCleanup = false
-        val store = EvidenceStore(root,
-            beforeWrite = { if (failCleanup && it == "transition_cleanup") error("transition cleanup failed") },
+        val store = EvidenceStore(root, beforeWrite = beforeWrite,
             signedJournal = { _, _ -> journal })
-        val capture = CaptureSession(store, "owner", session, 8000, 5, 30)
+        return store to CaptureSession(store, "owner", session, 8000, 5, 30)
+    }
+
+    @Test fun stoppingBeforeTheFirstSampleCannotConfirmAnEmptyRecording() {
+        val (_, recording) = capture()
+
+        recording.stop()
+
+        assertEquals("failed", recording.snapshot().state)
+        assertEquals(0, recording.snapshot().capturedFrames)
+    }
+
+    @Test fun aPositiveReadIsPersistedEvenWhenStopIsRequested() {
+        val (_, recording) = capture()
+
+        NativeRuntime.stopRequested = true
+        try {
+            val peak = appendCompletedRead(recording, shortArrayOf(120), 1, NativeRuntime.stopRequested)
+            recording.stop()
+
+            assertEquals(120, peak)
+            assertEquals(1, recording.snapshot().capturedFrames)
+            assertEquals("stopped", recording.snapshot().state)
+        } finally {
+            NativeRuntime.stopRequested = false
+        }
+    }
+
+    @Test fun aUserStopBetweenStartAndStateProbeIsNotAStartFailure() {
+        checkRecordingState(AudioRecord.RECORDSTATE_RECORDING - 1, stopping = true)
+        checkRecordingState(AudioRecord.RECORDSTATE_RECORDING, stopping = false)
+        assertThrows(IllegalStateException::class.java) {
+            checkRecordingState(AudioRecord.RECORDSTATE_RECORDING - 1, stopping = false)
+        }
+    }
+
+    @Test fun transitionCleanupFailureRejectsStopEvenWhenStateWasPersisted() {
+        var failCleanup = false
+        val (store, capture) = capture {
+            if (failCleanup && it == "transition_cleanup") error("transition cleanup failed")
+        }
+        capture.append(ByteArray(2))
+        val session = capture.snapshot().id
         failCleanup = true
 
         assertThrows(IllegalStateException::class.java) { capture.stop() }
@@ -97,16 +141,46 @@ class RecordingStopResultTest {
         NativeRuntime.activeSession = "A"
         NativeRuntime.stopRequested = false
         var interruptions = 0
-        NativeRuntime.cancelBlockedRead = { interruptions++ }
+        val interrupted = CountDownLatch(1)
+        NativeRuntime.cancelBlockedRead = { interruptions++; interrupted.countDown() }
 
         NativeRuntime.requestStop("A") { _, _ -> }
 
+        assertTrue(interrupted.await(1, TimeUnit.SECONDS))
         assertEquals(1, interruptions)
         assertEquals(true, NativeRuntime.stopRequested)
         NativeRuntime.cancelBlockedRead = null
         NativeRuntime.stopReplies.clear()
         NativeRuntime.active = false
         NativeRuntime.activeSession = null
+    }
+
+    @Test fun stoppingTheMicrophoneCannotBlockThePluginThread() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "A"
+        NativeRuntime.stopRequested = false
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val returned = CountDownLatch(1)
+        NativeRuntime.cancelBlockedRead = {
+            entered.countDown()
+            release.await(2, TimeUnit.SECONDS)
+        }
+        val caller = Thread {
+            NativeRuntime.requestStop("A") { _, _ -> }
+            returned.countDown()
+        }.also { it.start() }
+        try {
+            assertTrue(entered.await(1, TimeUnit.SECONDS))
+            assertTrue(returned.await(150, TimeUnit.MILLISECONDS))
+        } finally {
+            release.countDown()
+            caller.join(1000)
+            NativeRuntime.cancelBlockedRead = null
+            NativeRuntime.stopReplies.clear()
+            NativeRuntime.active = false
+            NativeRuntime.activeSession = null
+        }
     }
 
     @Test fun stopCallbackUsesTheTerminalSnapshotForItsSession() {

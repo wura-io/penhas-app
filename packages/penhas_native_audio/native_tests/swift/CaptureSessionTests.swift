@@ -3,6 +3,20 @@ import CryptoKit
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
+    func testStopBeforeFirstSampleCannotBeConfirmedAsSaved() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+
+        try capture.stop()
+
+        XCTAssertEqual(try store.session(id, owner: "a").state, "failed")
+        XCTAssertThrowsError(try store.confirmStop(id, owner: "a"))
+    }
+
     func testCaptureIdentityDoesNotRequireReadingBrokenSessionBeforeStop() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -40,6 +54,7 @@ final class CaptureSessionTests: XCTestCase {
         let session = UUID().uuidString
         let capture = try CaptureSession(store: store, owner: "a", session: session,
                                          sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
         try capture.stop()
         try Data("uncertain".utf8).write(to: store.transitionURL(session))
 
@@ -51,8 +66,10 @@ final class CaptureSessionTests: XCTestCase {
         defer { try? FileManager.default.removeItem(at: root) }
         let store = try EvidenceStore(root: root)
         let prior = UUID().uuidString
-        try CaptureSession(store: store, owner: "a", session: prior,
-                           sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10).stop()
+        let previous = try CaptureSession(store: store, owner: "a", session: prior,
+                                          sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try previous.append(Data([1, 0]))
+        try previous.stop()
         let current = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
                                          sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
 

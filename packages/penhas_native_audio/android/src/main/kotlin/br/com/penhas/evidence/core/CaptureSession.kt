@@ -123,6 +123,10 @@ class CaptureSession(
 
     fun stop() {
         if (stopped) return
+        if (totalBytes == 0) {
+            fail()
+            return
+        }
         finalizeSegment()
         updateSession(session, owner, "stopped", totalBytes.toLong() / 2, eventType = "stop")
         stopped = true
