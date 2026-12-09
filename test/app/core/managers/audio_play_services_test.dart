@@ -73,6 +73,7 @@ void main() {
     when(() => nativePlayer.setFilePath(any()))
         .thenAnswer((_) async => const Duration(seconds: 1));
     when(() => nativePlayer.play()).thenAnswer((_) => completion.future);
+    when(() => nativePlayer.processingState).thenReturn(ProcessingState.ready);
     player = AudioPlayServices(audioSyncManager: sync, player: nativePlayer);
   });
   tearDown(() async {
@@ -289,7 +290,7 @@ void main() {
     verify(() => nativePlayer.setFilePath(any())).called(1);
   });
 
-  test('a second dispose retries a staging deletion that failed once',
+  test('a second dispose retries a staging deletion still failing on exit',
       () async {
     final source = _File();
     final handle = _RandomAccessFile();
@@ -307,7 +308,7 @@ void main() {
     when(() => source.copy(any())).thenAnswer((_) async => cached);
     when(() => staged.exists()).thenAnswer((_) async => exists);
     when(() => staged.delete(recursive: true)).thenAnswer((_) async {
-      if (++deletes == 1) {
+      if (++deletes <= 2) {
         throw const FileSystemException('temporary directory busy');
       }
       exists = false;
@@ -317,6 +318,38 @@ void main() {
     expect((await player.start(audio)).isRight(), isTrue);
     await player.dispose();
     expect(exists, isTrue);
+    await player.dispose();
+    expect(exists, isFalse);
+    expect(deletes, 3);
+    verify(() => nativePlayer.dispose()).called(1);
+  });
+
+  test('dispose retries a transient staging deletion before returning',
+      () async {
+    final source = _File();
+    final handle = _RandomAccessFile();
+    final parent = _Directory();
+    final staged = _Directory();
+    var exists = true;
+    var deletes = 0;
+    when(() => sync.cache(audio)).thenAnswer((_) async => right(source));
+    when(() => source.open()).thenAnswer((_) async => handle);
+    when(() => handle.read(12)).thenAnswer((_) => cached.readAsBytes());
+    when(() => handle.close()).thenAnswer((_) async {});
+    when(() => source.parent).thenReturn(parent);
+    when(() => parent.createTemp(any())).thenAnswer((_) async => staged);
+    when(() => staged.path).thenReturn('${directory.path}/retry-on-exit');
+    when(() => source.copy(any())).thenAnswer((_) async => cached);
+    when(() => staged.exists()).thenAnswer((_) async => exists);
+    when(() => staged.delete(recursive: true)).thenAnswer((_) async {
+      if (++deletes == 1) {
+        throw const FileSystemException('temporary directory busy');
+      }
+      exists = false;
+      return staged;
+    });
+
+    expect((await player.start(audio)).isRight(), isTrue);
     await player.dispose();
     expect(exists, isFalse);
     expect(deletes, 2);
@@ -480,6 +513,36 @@ void main() {
     await expectLater(player.pause(), throwsStateError);
     completion.complete();
     await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
+  test('successful pause reports an earlier playback error', () async {
+    var finished = 0;
+    final pausing = Completer<void>();
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+    await player.start(audio, onFinished: () => finished++);
+    final paused = player.pause();
+    await untilCalled(() => nativePlayer.pause());
+    completion.completeError(StateError('decoder failed'));
+    await Future<void>.delayed(Duration.zero);
+    pausing.complete();
+    await paused;
+    expect(finished, 1);
+  });
+
+  test('natural completion during pause reports the finished source', () async {
+    var finished = 0;
+    final pausing = Completer<void>();
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+    await player.start(audio, onFinished: () => finished++);
+    final paused = player.pause();
+    await untilCalled(() => nativePlayer.pause());
+    when(() => nativePlayer.processingState)
+        .thenReturn(ProcessingState.completed);
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    pausing.complete();
+    await paused;
     expect(finished, 1);
   });
 

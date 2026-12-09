@@ -212,8 +212,13 @@ class AudioPlayServices implements IAudioPlayServices {
       _finishedWhilePausing = false;
       _errorDuringPause = null;
       ++_generation;
+      void Function()? pausedError;
+      var completedDuringPause = false;
       try {
         await _player.pause();
+        pausedError = _errorDuringPause;
+        completedDuringPause = _finishedWhilePausing &&
+            _player.processingState == ProcessingState.completed;
       } catch (_) {
         if (!_disposed && _generation == previousGeneration + 1) {
           _generation = previousGeneration;
@@ -229,6 +234,13 @@ class AudioPlayServices implements IAudioPlayServices {
           _pausingGeneration = null;
           _finishedWhilePausing = false;
           _errorDuringPause = null;
+        }
+      }
+      if (!_disposed && _generation == previousGeneration + 1) {
+        if (pausedError != null) {
+          pausedError();
+        } else if (completedDuringPause) {
+          _onFinished?.call();
         }
       }
     });
@@ -306,6 +318,7 @@ class AudioPlayServices implements IAudioPlayServices {
         _nativeReleased = true;
       }
       await _clearStaging();
+      if (_staging.isNotEmpty) await _clearStaging();
     })()
         .whenComplete(() {
       if (identical(_disposing, tracked)) _disposing = null;
