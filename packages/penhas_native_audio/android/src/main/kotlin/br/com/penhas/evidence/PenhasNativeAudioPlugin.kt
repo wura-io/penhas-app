@@ -85,7 +85,7 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
         NativeRuntime.stopped(error.message ?: "Start failed")
     }
     private fun stop(expectedSession: String?, done: (String?, Map<String, Any>?) -> Unit) {
-        if (expectedSession != null && !NativeRuntime.active) {
+        if (expectedSession != null && NativeRuntime.shouldConfirmStoredSession(expectedSession)) {
             NativeRuntime.io.execute {
                 try {
                     val owner = Credentials.load(context)?.getString("owner")

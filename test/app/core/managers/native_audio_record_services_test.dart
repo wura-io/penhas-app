@@ -191,7 +191,9 @@ void main() {
       if (call.method == 'configuredOwner') return 'owner';
       if (call.method == 'getState') {
         reads++;
-        return {'state': 'idle'};
+        return reads <= 2
+            ? {'state': 'idle'}
+            : {'state': 'recording', 'session': 'B'};
       }
       if (call.method == 'start') {
         session =

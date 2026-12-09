@@ -57,6 +57,9 @@ internal object NativeRuntime {
         stopReplies.clear()
         main.post { pending.forEach { it(error, terminal) } }
     }
+    fun shouldConfirmStoredSession(expectedSession: String?): Boolean =
+        expectedSession != null && (!active || activeSession != expectedSession)
+
     fun requestStop(expectedSession: String?, done: (String?, Map<String, Any>?) -> Unit) {
         if (expectedSession != null && expectedSession != activeSession) {
             done("Recording session changed", null)

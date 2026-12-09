@@ -300,8 +300,7 @@ final class NativeAudio {
     }
 
     func stopConfirmed(session: String) throws -> [String: Any] {
-        if let capture {
-            guard capture.id == session else { throw StoreError.invalid }
+        if let capture, capture.id == session {
             try stop()
         }
         guard let credentials = try Credentials.load() else { throw StoreError.invalid }
