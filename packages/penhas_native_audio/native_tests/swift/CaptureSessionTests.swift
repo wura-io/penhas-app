@@ -617,6 +617,21 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(try store.list(owner: "a").map { try store.read($0.id).suffix(4) }, [Data([1, 0, 2, 0])])
     }
 
+    func testFailedInitializationSchedulesDurableCaptureError() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let capture = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        var pendingEvents = [String]()
+
+        try capture.fail(reconcile: {
+            pendingEvents = (try? store.pendingAudit(owner: "a").map(\.event.type)) ?? []
+        })
+
+        XCTAssertTrue(pendingEvents.contains("capture_error"))
+    }
+
     func testRelaunchRequiresUserActionAndPreservesPartialAudio() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
