@@ -118,6 +118,31 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(signedSessions.last, id)
     }
 
+    func testDirectUpdateWithAlternateUuidCaseUsesPersistedSessionForSigning() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(
+            root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation,
+            owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        var signedSessions = [String]()
+        let store = try EvidenceStore(root: root, signedJournal: { _, session in
+            signedSessions.append(session)
+            return journal
+        })
+        let id = UUID().uuidString.lowercased()
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+
+        try store.updateSession(id.uppercased(), owner: "a", state: "paused", capturedFrames: 1,
+                                eventType: "pause")
+
+        XCTAssertEqual(signedSessions.last, id)
+    }
+
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
