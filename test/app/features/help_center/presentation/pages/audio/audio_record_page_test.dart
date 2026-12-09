@@ -220,6 +220,11 @@ void main() {
         find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
     expect(find.text('Fechar sem confirmar salvamento'), findsOneWidget);
     verify(() => controller.stopAudioRecord()).called(1);
+    updates.add(AudioActivity('00:05:50', 0, status: 'failed'));
+    await tester.pump();
+    expect(
+        find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
+    expect(find.text('Salvamento não confirmado'), findsOneWidget);
     await tester.tap(find.bySemanticsIdentifier('audio-stop'));
     await tester.pump();
     verifyNever(() => navigator.pop(false));

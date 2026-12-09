@@ -112,6 +112,38 @@ void main() {
     });
   }
 
+  test('stop failure keeps its session available for another confirmation',
+      () async {
+    String? session;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        if (++stops == 1) {
+          throw PlatformException(code: 'confirmation', message: 'read failed');
+        }
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
+      await recorder.stop();
+      expect(stops, 2);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
   test('busy start does not stop the recording owned by another session',
       () async {
     final calls = <String>[];
