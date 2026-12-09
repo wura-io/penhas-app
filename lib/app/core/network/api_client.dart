@@ -93,6 +93,7 @@ class ApiProvider implements IApiProvider {
     String body = '',
   }) async {
     final revision = _sessionRevision;
+    _checkRevision(revision);
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: parameters,
@@ -207,6 +208,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String> fields = const {},
   }) async {
     final revision = _sessionRevision;
+    _checkRevision(revision);
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: {},
@@ -233,6 +235,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String> fields = const {},
   }) async {
     final revision = _sessionRevision;
+    _checkRevision(revision);
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: fields,
@@ -243,7 +246,9 @@ class ApiProvider implements IApiProvider {
     _checkRevision(revision);
     final response = await _httpClient.get(uriRequest, headers: header);
     final parsed = await _parseForRevision(response, revision);
-    file.writeAsBytesSync(parsed.bodyBytes);
+    final bytes = parsed.bodyBytes;
+    _checkRevision(revision);
+    file.writeAsBytesSync(bytes);
 
     return '{"message": "Ok"}';
   }
@@ -252,7 +257,18 @@ class ApiProvider implements IApiProvider {
 extension _ApiProvider on ApiProvider {
   Future<Response> _parseForRevision(
       BaseResponse response, int? revision) async {
-    _checkRevision(revision);
+    try {
+      _checkRevision(revision);
+    } on ApiProviderSessionChangedError {
+      if (response is StreamedResponse) {
+        try {
+          await response.stream.listen((_) {}, onError: (Object _) {}).cancel();
+        } catch (error, stack) {
+          logError(error, stack);
+        }
+      }
+      rethrow;
+    }
     try {
       final parsed = await _parseResponse(response);
       _checkRevision(revision);
@@ -290,6 +306,7 @@ extension _ApiProvider on ApiProvider {
     String? expectedToken,
   }) async {
     final revision = _sessionRevision;
+    _checkRevision(revision);
     final header = await _setupHttpHeader(headers, contentType, expectedToken);
     final uriRequest = _setupHttpRequest(
       path: path,
@@ -305,9 +322,11 @@ extension _ApiProvider on ApiProvider {
       final response = await client.send(myRequest);
       return response;
     } on SocketException catch (e, stack) {
+      _checkRevision(revision);
       logError(e, stack);
       throw InternetConnectionException();
     } catch (e, stack) {
+      _checkRevision(revision);
       logError(e, stack);
       throw ApiProviderException(bodyContent: {'parserError': e.toString()});
     }
