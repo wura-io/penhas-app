@@ -5,6 +5,25 @@ import 'package:penhas/app/features/help_center/presentation/audios/evidence_exp
 import 'package:penhas/app/features/help_center/data/services/evidence_export_service.dart';
 
 void main() {
+  testWidgets('explains ZIP, recorded times and derived listening audio',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: EvidenceExportPage(
+          export: (_) async => EvidenceExportOutcome.dismissed),
+    ));
+    expect(
+        find.text(
+            'Para baixar, escolha onde deseja salvar ou compartilhar o arquivo. '
+            'O áudio será exportado em uma pasta compactada (arquivo ZIP).'),
+        findsOneWidget);
+    expect(find.textContaining('horários dos trechos'), findsOneWidget);
+    expect(find.textContaining('calcular a duração'), findsOneWidget);
+    expect(find.textContaining('motivo'), findsOneWidget);
+    expect(
+        find.textContaining('arquivos originais permanecem'), findsOneWidget);
+    expect(find.textContaining('Este aplicativo não realiza'), findsNothing);
+  });
+
   testWidgets('explicit export shows pending and destination-selection outcome',
       (tester) async {
     var calls = 0;
