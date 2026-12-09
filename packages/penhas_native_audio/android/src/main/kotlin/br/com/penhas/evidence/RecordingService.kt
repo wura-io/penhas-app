@@ -29,6 +29,7 @@ internal object NativeRuntime {
     @Volatile var stopRequested = false
     @Volatile var active = false
     @Volatile var activeSession: String? = null
+    @Volatile var cancelBlockedRead: (() -> Unit)? = null
     private var initialized = false
     var listener: ((Map<String, Any>) -> Unit)? = null
     var startReply: ((String?) -> Unit)? = null
@@ -68,6 +69,7 @@ internal object NativeRuntime {
         if (!active) { done(null, null); return }
         stopReplies.add(done)
         stopRequested = true
+        runCatching { cancelBlockedRead?.invoke() }
     }
     fun controlCompleted(reply: (String?) -> Unit, error: String? = null) { main.post { reply(error) } }
 }
@@ -134,6 +136,7 @@ class RecordingService : Service() {
             recorder = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 4, rate * 2))
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Microphone unavailable" }
+            NativeRuntime.cancelBlockedRead = { try { recorder?.stop() } catch (_: Exception) { } }
             if (Build.VERSION.SDK_INT >= 29) {
                 recordingCallback = object : AudioManager.AudioRecordingCallback() {
                     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
@@ -155,6 +158,7 @@ class RecordingService : Service() {
         } finally {
             val explicitlyStopped = NativeRuntime.stopRequested
             NativeRuntime.stopRequested = true
+            NativeRuntime.cancelBlockedRead = null
             drainControls()
             if (Build.VERSION.SDK_INT >= 29) {
                 recordingCallback?.let { recorder?.unregisterAudioRecordingCallback(it) }
@@ -176,6 +180,7 @@ class RecordingService : Service() {
             if (capture.snapshot().state == "paused") continue
             if (NativeRuntime.stopRequested) break
             val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
+            if (NativeRuntime.stopRequested) break
             check(count > 0) { "Microphone read failed ($count)" }
             if (!processSilencing(recorder, capture, silencingChanges)) {
                 if (capture.snapshot().state == "needs_user_action") break
