@@ -22,6 +22,7 @@ class StealthSecurityAction {
   StreamController<bool>? _streamController = StreamController.broadcast();
   StreamSubscription<AudioActivity>? _nativeStateSubscription;
   bool _recordingStarted = false;
+  bool _nativeStartAttempted = false;
   Future<void>? _pendingStart;
   Future<void>? _pendingStop;
   int _startVersion = 0;
@@ -74,11 +75,12 @@ class StealthSecurityAction {
     try {
       await starting;
     } catch (_) {
-      if (!_recordingStarted) return;
+      if (!_nativeStartAttempted && !_recordingStarted) return;
     }
-    if (!_recordingStarted) return;
+    if (!_nativeStartAttempted && !_recordingStarted) return;
     await _audioServices.stop();
     _recordingStarted = false;
+    _nativeStartAttempted = false;
     _streamController?.add(false);
   }
 
@@ -143,6 +145,7 @@ class StealthSecurityAction {
         _streamController?.add(true);
       }
     });
+    _nativeStartAttempted = true;
     return _audioServices.start();
   }
 

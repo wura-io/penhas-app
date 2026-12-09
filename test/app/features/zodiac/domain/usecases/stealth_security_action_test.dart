@@ -150,6 +150,36 @@ void main() {
       verify(() => audioServices.stop()).called(1);
     });
 
+    test('failed native start still lets a pending stop release the microphone',
+        () async {
+      _configureMock();
+      final pendingStart = Completer<void>();
+      when(() => audioServices.start()).thenAnswer((_) => pendingStart.future);
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+
+      final starting = stealthSecurityAction.start();
+      await untilCalled(() => audioServices.start());
+      final stopping = stealthSecurityAction.stop();
+      pendingStart.completeError(StateError('failed after opening microphone'));
+      await expectLater(starting, throwsStateError);
+      await stopping;
+
+      verify(() => audioServices.stop()).called(1);
+    });
+
+    test('another start while already recording never replaces its capture',
+        () async {
+      _configureMock();
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+      await stealthSecurityAction.start();
+      await stealthSecurityAction.start();
+      await stealthSecurityAction.stop();
+
+      verify(() => guardianRepository.alert(any())).called(1);
+      verify(() => audioServices.start()).called(1);
+      verify(() => audioServices.stop()).called(1);
+    });
+
     test('dispose waits for a stop already in progress without retrying it',
         () async {
       _configureMock();
