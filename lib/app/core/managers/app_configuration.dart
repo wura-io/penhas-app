@@ -83,7 +83,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   Future<String> get apiToken async {
     try {
       if (await _storage.get(_cleanupPendingKey) != null) return '';
-      final token = await _storage.get(_tokenKey) ?? '';
+      final token = await _readTokenStrict();
       if (await _storage.get(_cleanupPendingKey) != null) return '';
       return token;
     } catch (error, stack) {
@@ -91,6 +91,9 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
       return '';
     }
   }
+
+  Future<String> _readTokenStrict() async =>
+      await _storage.get(_tokenKey) ?? '';
 
   @override
   Future<String> get offlineHash =>
@@ -136,7 +139,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
     if (await _storage.get(_cleanupPendingKey) != null) {
       throw StateError('Logout cleanup has not completed');
     }
-    if (token != await apiToken) {
+    if (token != await _readTokenStrict()) {
       await PenhasNativeAudio().suspend();
       await _storage.delete(_offlineHash);
     }

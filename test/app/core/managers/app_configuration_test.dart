@@ -147,6 +147,19 @@ void main() {
           AuthorizationStatus.anonymous);
     });
 
+    test('failed token read cannot turn a same-token save into logout',
+        () async {
+      final storage = _FailTokenReadStorage()
+        ..data[apiTokenKey] = 'same-account'
+        ..data[offlineHashKey] = 'offline-evidence';
+      final configuration = AppConfiguration(storage: storage, hive: mockHive);
+
+      await expectLater(
+          configuration.saveApiToken(token: 'same-account'), throwsStateError);
+      expect(storage.data[apiTokenKey], 'same-account');
+      expect(storage.data[offlineHashKey], 'offline-evidence');
+    });
+
     test('new login retries failed cleanup before publishing another token',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -711,6 +724,16 @@ class _FailMarkerReadStorage extends _MemoryStorage {
   Future<String?> get(String key) {
     if (key == 'br.com.penhas.logoutCleanupPending') {
       throw StateError('secure storage unavailable');
+    }
+    return super.get(key);
+  }
+}
+
+class _FailTokenReadStorage extends _MemoryStorage {
+  @override
+  Future<String?> get(String key) {
+    if (key == 'br.com.penhas.tokenServer') {
+      throw StateError('token read temporarily unavailable');
     }
     return super.get(key);
   }

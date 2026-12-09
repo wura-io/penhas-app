@@ -57,6 +57,22 @@ void main() {
       verifyNever(() => apiClient.send(any()));
     });
 
+    test('lowercase custom api-key cannot replace a pinned token', () async {
+      final sut = ApiProvider(
+        serverConfiguration: serverConfiguration,
+        apiClient: apiClient,
+      );
+
+      await expectLater(
+        sut.post(
+            path: '/timeline/a/report',
+            expectedToken: 'my_strong_token',
+            headers: {'x-api-key': 'another-account'}),
+        throwsA(isA<ApiProviderSessionError>()),
+      );
+      verifyNever(() => apiClient.send(any()));
+    });
+
     test('must configure uri and header correct', () async {
       // arrange
       const String path = 'some_path';

@@ -282,7 +282,9 @@ extension _ApiProvider on ApiProvider {
     final userAgent = await _serverConfiguration.userAgent;
     if (expectedToken != null &&
         ((await _serverConfiguration.apiToken ?? '') != token ||
-            (headers['X-Api-Key'] != null && headers['X-Api-Key'] != token))) {
+            headers.entries.any((header) =>
+                header.key.toLowerCase() == 'x-api-key' &&
+                header.value != token))) {
       throw ApiProviderSessionError();
     }
     final Map<String, String> httpHeaders = {
