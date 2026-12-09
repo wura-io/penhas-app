@@ -27,6 +27,14 @@ class AudioDeleteRefreshFailure implements Exception {
   final Object? cause;
 }
 
+class AudioErrorNotice {
+  const AudioErrorNotice(this.message, {this.audioId, this.fromAudio = false});
+
+  final String message;
+  final String? audioId;
+  final bool fromAudio;
+}
+
 class AudiosController extends _AudiosControllerBase with _$AudiosController {
   AudiosController({
     required IAudiosRepository audiosRepository,
@@ -61,7 +69,15 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @observable
   String? errorMessage = '';
-  String? lastAudioErrorId;
+
+  @observable
+  AudioErrorNotice? lastError;
+
+  void publishError(String message, {AudioEntity? audio}) {
+    errorMessage = message;
+    lastError =
+        AudioErrorNotice(message, audioId: audio?.id, fromAudio: audio != null);
+  }
 
   @observable
   AudiosState currentState = const AudiosState.initial();
@@ -108,8 +124,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       await _awaitLatestReload();
     } catch (_) {
       if (!_disposed && version == _loadVersion) {
-        lastAudioErrorId = null;
-        errorMessage = 'Não foi possível atualizar as gravações.';
+        publishError('Não foi possível atualizar as gravações.');
       }
     }
   }
@@ -147,7 +162,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   Future<bool> _loadForVersion(int version) async {
     try {
-      lastAudioErrorId = null;
+      lastError = null;
       errorMessage = '';
       _fetchProgress = ObservableFuture(_audiosRepository.fetch());
 
@@ -176,7 +191,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @action
   Future<void> delete(AudioEntity audio) async {
-    lastAudioErrorId = null;
+    lastError = null;
     errorMessage = '';
     _updateProgress = ObservableFuture(_audiosRepository.delete(audio));
 
@@ -184,7 +199,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     await response.fold(
       (failure) async {
         final message = mapFailureMessage(failure);
-        errorMessage = message;
+        publishError(message);
         throw StateError(message);
       },
       (session) async {
@@ -275,11 +290,10 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   }
 
   Future<void> requestAudio(AudioEntity audio) async {
-    lastAudioErrorId = null;
+    lastError = null;
     errorMessage = '';
     void reportFailure(Failure failure) {
-      lastAudioErrorId = audio.id;
-      errorMessage = mapFailureMessage(failure);
+      publishError(mapFailureMessage(failure), audio: audio);
     }
 
     final bool isRequestRequired = !audio.canPlay && !audio.isRequested;
@@ -371,8 +385,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
           await PenhasNativeAudio().retry();
           await loadPage();
         } catch (_) {
-          lastAudioErrorId = null;
-          errorMessage = 'Não foi possível retomar o envio.';
+          publishError('Não foi possível retomar o envio.');
         }
       },
       uploadStatus: uploadStatus,

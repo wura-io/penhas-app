@@ -41,6 +41,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   final GlobalKey<RefreshIndicatorState> _refreshIndicatorKey =
       GlobalKey<RefreshIndicatorState>();
   final ValueNotifier<String?> _sheetErrorMessage = ValueNotifier(null);
+  AudioErrorNotice? _queuedError;
 
   AudiosController get controller => widget.controller;
 
@@ -185,16 +186,20 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   Widget _empty() => const SizedBox(width: 0.0, height: 0.0);
 
   ReactionDisposer _showErrorMessage() {
-    return reaction((_) => controller.errorMessage, (String? message) {
+    return reaction((_) => controller.lastError, (AudioErrorNotice? error) {
+      if (error == null) return;
       if (_selectingAudioMenu != null) {
-        if (message?.isNotEmpty == true &&
-            controller.lastAudioErrorId == _selectingAudioMenu?.id) {
-          _sheetErrorMessage.value = message;
+        if (error.fromAudio &&
+            error.audioId != null &&
+            error.audioId == _selectingAudioMenu?.id) {
+          _sheetErrorMessage.value = error.message;
+        } else {
+          _queuedError = error;
         }
         return;
       }
       if (!_isVisible) return;
-      showSnackBar(scaffoldKey: _scaffoldKey, message: message);
+      showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
     });
   }
 
@@ -221,7 +226,12 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         initial: () {},
         notice: (message) => _showActionNotice(message),
         actionSheet: (audio) {
-          _sheetErrorMessage.value = null;
+          final error = controller.lastError;
+          _sheetErrorMessage.value = error?.fromAudio == true &&
+                  error?.audioId != null &&
+                  error?.audioId == audio.id
+              ? error!.message
+              : null;
           setState(() {
             _selectingAudioMenu = audio;
           });
@@ -338,48 +348,51 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
                   topRight: Radius.circular(20),
                 ),
               ),
-              child: SingleChildScrollView(
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: <Widget>[
-                    _buildDivider(),
-                    if (error?.isNotEmpty == true)
-                      Padding(
-                        padding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 8),
-                        child: Semantics(
-                            identifier: 'audio-options-error',
-                            liveRegion: true,
-                            child: Text(error!)),
-                      ),
-                    if (audio.id != null)
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _buildDivider(),
+                      if (error?.isNotEmpty == true)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Semantics(
+                              identifier: 'audio-options-error',
+                              liveRegion: true,
+                              child: Text(error!)),
+                        ),
+                      if (audio.id != null)
+                        ListTile(
+                          leading: const Icon(Icons.ios_share),
+                          title: const Text('Exportar evidências'),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(this.context)
+                                .push(MaterialPageRoute<void>(
+                              builder: (_) => EvidenceExportPage(
+                                export: (origin) => EvidenceExportService(
+                                  configuration:
+                                      Modular.get<IApiServerConfigure>(),
+                                ).export(audio.id!, origin),
+                              ),
+                            ));
+                          },
+                        ),
                       ListTile(
-                        leading: const Icon(Icons.ios_share),
-                        title: const Text('Exportar evidências'),
+                        leading: SvgPicture.asset(
+                          'assets/images/svg/tweet_action/tweet_action_delete.svg',
+                        ),
+                        title: const Text('Apagar'),
                         onTap: () {
                           Navigator.of(context).pop();
-                          Navigator.of(this.context)
-                              .push(MaterialPageRoute<void>(
-                            builder: (_) => EvidenceExportPage(
-                              export: (origin) => EvidenceExportService(
-                                configuration:
-                                    Modular.get<IApiServerConfigure>(),
-                              ).export(audio.id!, origin),
-                            ),
-                          ));
+                          _confirmDelete(audio);
                         },
                       ),
-                    ListTile(
-                      leading: SvgPicture.asset(
-                        'assets/images/svg/tweet_action/tweet_action_delete.svg',
-                      ),
-                      title: const Text('Apagar'),
-                      onTap: () {
-                        Navigator.of(context).pop();
-                        _confirmDelete(audio);
-                      },
-                    ),
-                  ],
+                    ],
+                  ),
                 ),
               ),
             );
@@ -389,6 +402,15 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       setState(() => _selectingAudioMenu = null);
       _sheetErrorMessage.value = null;
       controller.actionSheetState = const AudioTileAction.initial();
+      final queued = _queuedError;
+      _queuedError = null;
+      if (queued != null) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (_isVisible) {
+            showSnackBar(scaffoldKey: _scaffoldKey, message: queued.message);
+          }
+        });
+      }
     });
   }
 
