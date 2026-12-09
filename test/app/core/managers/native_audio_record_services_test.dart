@@ -319,6 +319,41 @@ void main() {
     }
   });
 
+  test(
+      'failed start cleans its own session even if global state points elsewhere',
+      () async {
+    String? attempted;
+    var reads = 0;
+    var cleanups = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        return ++reads <= 2
+            ? {'state': 'idle'}
+            : {'state': 'recording', 'session': 'other-session'};
+      }
+      if (call.method == 'start') {
+        attempted = (call.arguments as Map)['session'] as String;
+        throw PlatformException(code: 'partialStart');
+      }
+      if (call.method == 'cleanupStart') {
+        cleanups++;
+        expect((call.arguments as Map)['session'], attempted);
+        return {'state': 'failed', 'session': attempted!.toUpperCase()};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
+      expect(cleanups, 1);
+      await expectLater(recorder.stop(), throwsStateError);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
   test('stop waits for a preflight session but not for the first sample',
       () async {
     final configuration = _AwaitingConfiguration();

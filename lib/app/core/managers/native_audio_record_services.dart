@@ -159,29 +159,15 @@ class NativeAudioRecordServices extends AudioPermissionServices
     } catch (error, stack) {
       var captureStopped = attemptedSession == null;
       if (attemptedSession != null) {
-        Future<void> cleanupAttempt() async {
+        try {
           final terminal =
-              await _native.cleanupStart(session: attemptedSession!);
-          captureStopped = terminal['session'] == attemptedSession &&
+              await _native.cleanupStart(session: attemptedSession);
+          captureStopped = (terminal['session'] as String?)?.toLowerCase() ==
+                  attemptedSession.toLowerCase() &&
               ['stopped', 'failed', 'interrupted', 'needs_user_action']
                   .contains(terminal['state']);
-        }
-
-        try {
-          final state = await _native.getState();
-          if (state['session'] != attemptedSession ||
-              !['recording', 'starting', 'paused', 'interrupted', 'resuming']
-                  .contains(state['state'])) {
-            captureStopped = true;
-          } else {
-            await cleanupAttempt();
-          }
         } catch (_) {
-          try {
-            await cleanupAttempt();
-          } catch (_) {
-            // Retain the session for a later explicit stop if finalization failed.
-          }
+          // Retain the session for a later explicit stop if cleanup failed.
         }
       }
       if (captureStopped) {
