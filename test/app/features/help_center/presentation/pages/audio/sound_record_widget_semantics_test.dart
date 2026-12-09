@@ -144,6 +144,7 @@ void main() {
   });
 
   testWidgets('stop fits in a 72dp control at 200% text size', (tester) async {
+    var stops = 0;
     tester.view.physicalSize = const Size(72, 720);
     tester.view.devicePixelRatio = 1;
     addTearDown(() {
@@ -158,7 +159,7 @@ void main() {
             child: SoundRecordWidget(
               audioActivity:
                   AudioActivity('00:05:50', 0, status: 'interrupted'),
-              onPressed: () {},
+              onPressed: () => stops++,
             ),
           ),
         ]),
@@ -171,6 +172,49 @@ void main() {
         tester.getSemantics(find.bySemanticsIdentifier('audio-stop')).rect.size,
         circle.size);
     expect(find.bySemanticsIdentifier('audio-duration'), findsOneWidget);
+    final label = find.text('Parar gravação').hitTestable();
+    expect(label, findsOneWidget);
+    await tester.tap(label);
+    expect(stops, 1);
+  });
+
+  testWidgets('119dp and 120dp labels fit and remain tappable at 200% text',
+      (tester) async {
+    var stops = 0;
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    for (final width in [119.0, 120.0]) {
+      tester.view.physicalSize = Size(width, 720);
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: ListView(children: [
+            MediaQuery(
+              data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+              child: SoundRecordWidget(
+                audioActivity:
+                    AudioActivity('00:05:50', 0, status: 'interrupted'),
+                onPressed: () => stops++,
+              ),
+            ),
+          ]),
+        ),
+      ));
+      expect(tester.takeException(), isNull);
+      expect(tester.getRect(find.byType(Ink)).size, Size(width, width));
+      final label = find.text('Parar gravação');
+      expect(label.hitTestable(), findsOneWidget);
+      await tester.tap(label.hitTestable());
+      expect(stops, width == 119 ? 1 : 2);
+      expect(
+          tester
+              .getSemantics(find.bySemanticsIdentifier('audio-stop'))
+              .rect
+              .size,
+          Size(width, width));
+    }
   });
 
   testWidgets('recording pulse grows and still clears the pause button',
