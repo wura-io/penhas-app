@@ -49,6 +49,17 @@ class _GrantedRecorder extends NativeAudioRecordServices {
       const AudioPermissionState.granted();
 }
 
+class _AwaitingPermissionRecorder extends NativeAudioRecordServices {
+  _AwaitingPermissionRecorder(this.permission)
+      : super(
+            configuration: _Configuration(), durations: () async => (30, 900));
+
+  final Completer<AudioPermissionState> permission;
+
+  @override
+  Future<AudioPermissionState> requestPermission() => permission.future;
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const methods = MethodChannel('penhas/evidence');
@@ -139,6 +150,31 @@ void main() {
       await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
       await recorder.stop();
       expect(stops, 2);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('stop during denied permission waits for start and never opens audio',
+      () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      calls.add(call.method);
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final permission = Completer<AudioPermissionState>();
+    final recorder = _AwaitingPermissionRecorder(permission);
+    try {
+      final starting = recorder.start();
+      final stopping = recorder.stop();
+      permission.complete(const AudioPermissionState.denied());
+      await expectLater(starting, throwsStateError);
+      await expectLater(stopping, throwsStateError);
+      expect(calls, isNot(contains('start')));
+      expect(calls, isNot(contains('stop')));
     } finally {
       await recorder.dispose();
     }
