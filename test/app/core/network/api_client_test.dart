@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -5,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/error/exceptions.dart';
+import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/network/interfaces/api_content_type.dart';
@@ -16,6 +18,22 @@ class MockClient extends Mock implements http.Client {}
 class FakeRequest extends Fake implements http.BaseRequest {}
 
 class MockApiServerConfigure extends Mock implements IApiServerConfigure {}
+
+class _RevisionConfiguration implements IApiServerConfigure, ISessionRevision {
+  final agentStarted = Completer<void>();
+  final agentReleased = Completer<String>();
+  @override
+  int sessionRevision = 0;
+  @override
+  Uri get baseUri => Uri.parse('https://api.example.com');
+  @override
+  Future<String?> get apiToken async => 'previous-account';
+  @override
+  Future<String> get userAgent {
+    agentStarted.complete();
+    return agentReleased.future;
+  }
+}
 
 void main() {
   late MockFile mockFile;
@@ -41,6 +59,23 @@ void main() {
   });
 
   group(ApiProvider, () {
+    test('an unpinned request cannot send after logout during header setup',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut = ApiProvider(
+        serverConfiguration: configuration,
+        apiClient: apiClient,
+      );
+
+      final pending = sut.post(path: '/me/tweets');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased.complete('test');
+
+      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
     test('a changed credential blocks a pinned write before HTTP send',
         () async {
       when(() => serverConfiguration.apiToken)

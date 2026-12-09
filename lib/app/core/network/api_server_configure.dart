@@ -11,7 +11,16 @@ abstract class IApiServerConfigure {
   Future<String> get userAgent;
 }
 
-class ApiServerConfigure implements IApiServerConfigure, Listenable {
+abstract interface class IStrictApiTokenReader {
+  Future<String?> get verifiedApiToken;
+}
+
+class ApiServerConfigure
+    implements
+        IApiServerConfigure,
+        Listenable,
+        ISessionRevision,
+        IStrictApiTokenReader {
   ApiServerConfigure({
     required IAppConfiguration appConfiguration,
     Platform? platform,
@@ -29,6 +38,20 @@ class ApiServerConfigure implements IApiServerConfigure, Listenable {
 
   @override
   Future<String?> get apiToken => _appConfiguration.apiToken;
+
+  @override
+  Future<String?> get verifiedApiToken {
+    final app = _appConfiguration;
+    return app is AppConfiguration ? app.readApiTokenStrict() : app.apiToken;
+  }
+
+  @override
+  int get sessionRevision {
+    final app = _appConfiguration;
+    return app is ISessionRevision
+        ? (app as ISessionRevision).sessionRevision
+        : 0;
+  }
 
   @override
   void addListener(VoidCallback listener) {

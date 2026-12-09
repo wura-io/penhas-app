@@ -41,7 +41,12 @@ abstract class IAppConfiguration {
   Future<AppStateModeEntity> get appMode;
 }
 
-class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
+abstract interface class ISessionRevision {
+  int get sessionRevision;
+}
+
+class AppConfiguration extends ChangeNotifier
+    implements IAppConfiguration, ISessionRevision {
   AppConfiguration({
     String apiBaseUrl = _apiBaseUrl,
     required ILocalStorage storage,
@@ -67,6 +72,9 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final http.Client? _nativeAudioClient;
   Future<void>? _logoutInFlight;
   int _tokenRequestVersion = 0;
+  int _sessionRevision = 0;
+  @override
+  int get sessionRevision => _sessionRevision;
   int? _logoutRequestVersion;
   Future<void> _sessionTail = Future<void>.value();
   Object? _cleanupFailure;
@@ -79,17 +87,38 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
     return operation;
   }
 
+  Future<bool> runIfSessionCurrent(
+      int revision, Future<void> Function() action) async {
+    var applied = false;
+    await _serializeSession(() async {
+      if (revision != _sessionRevision ||
+          await _storage.get(_cleanupPendingKey) != null ||
+          revision != _sessionRevision) {
+        return;
+      }
+      await action();
+      applied = revision == _sessionRevision;
+    });
+    return applied;
+  }
+
   @override
   Future<String> get apiToken async {
     try {
-      if (await _storage.get(_cleanupPendingKey) != null) return '';
-      final token = await _readTokenStrict();
-      if (await _storage.get(_cleanupPendingKey) != null) return '';
-      return token;
+      return await readApiTokenStrict();
     } catch (error, stack) {
       logError(error, stack);
       return '';
     }
+  }
+
+  Future<String> readApiTokenStrict() async {
+    final revision = _sessionRevision;
+    if (await _storage.get(_cleanupPendingKey) != null) return '';
+    final token = await _readTokenStrict();
+    if (await _storage.get(_cleanupPendingKey) != null) return '';
+    if (_sessionRevision != revision) return '';
+    return token;
   }
 
   Future<String> _readTokenStrict() async =>
@@ -124,6 +153,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
 
   @override
   Future<void> saveApiToken({required String? token}) {
+    ++_sessionRevision;
     _tokenRequestVersion++;
     return _serializeSession(() => _saveApiToken(token));
   }
@@ -171,6 +201,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
     if (inFlight != null && _logoutRequestVersion == _tokenRequestVersion) {
       return inFlight;
     }
+    ++_sessionRevision;
     final operation = _serializeSession(_performLogout);
     _logoutInFlight = operation;
     _logoutRequestVersion = _tokenRequestVersion;

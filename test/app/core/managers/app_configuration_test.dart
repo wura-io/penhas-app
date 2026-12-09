@@ -160,6 +160,32 @@ void main() {
       expect(storage.data[offlineHashKey], 'offline-evidence');
     });
 
+    test('a token read cannot survive a complete logout between awaits',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final storage = _BlockingTokenStorage()..data[apiTokenKey] = 'old-token';
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+
+      final pendingToken = configuration.apiToken;
+      await storage.tokenRead.future;
+      await configuration.logout();
+      storage.resumeTokenRead.complete();
+
+      expect(await pendingToken, isEmpty);
+    });
+
     test('new login retries failed cleanup before publishing another token',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -734,6 +760,22 @@ class _FailTokenReadStorage extends _MemoryStorage {
   Future<String?> get(String key) {
     if (key == 'br.com.penhas.tokenServer') {
       throw StateError('token read temporarily unavailable');
+    }
+    return super.get(key);
+  }
+}
+
+class _BlockingTokenStorage extends _MemoryStorage {
+  final tokenRead = Completer<void>();
+  final resumeTokenRead = Completer<void>();
+
+  @override
+  Future<String?> get(String key) async {
+    if (key == 'br.com.penhas.tokenServer' && !tokenRead.isCompleted) {
+      final old = data[key];
+      tokenRead.complete();
+      await resumeTokenRead.future;
+      return old;
     }
     return super.get(key);
   }

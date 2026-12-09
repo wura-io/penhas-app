@@ -44,6 +44,7 @@ class TweetController implements ITweetController {
 
   @override
   Future<void> report(TweetEntity tweet) async {
+    final dialogSession = _useCase.sessionGeneration;
     return Modular.to.showDialog(
       builder: (context) {
         final TextEditingController controller = TextEditingController();
@@ -70,7 +71,10 @@ class TweetController implements ITweetController {
             PenhasButton.text(
               child: const Text('Enviar'),
               onPressed: () {
-                _useCase.report(tweet, controller.text).then((value) {
+                _useCase
+                    .report(tweet, controller.text,
+                        expectedGeneration: dialogSession)
+                    .then((value) {
                   if (context.mounted) {
                     Navigator.of(context).pop();
                   }

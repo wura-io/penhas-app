@@ -5,6 +5,7 @@ import 'package:http/http.dart';
 
 import '../../shared/logger/log.dart';
 import '../error/exceptions.dart';
+import '../managers/app_configuration.dart' show ISessionRevision;
 import 'api_server_configure.dart';
 import 'interfaces/api_content_type.dart';
 import 'interfaces/api_http_request_method.dart';
@@ -91,11 +92,13 @@ class ApiProvider implements IApiProvider {
     Map<String, String?> parameters = const {},
     String body = '',
   }) async {
+    final revision = _sessionRevision;
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: parameters,
     );
     final header = await _setupHttpHeader(headers);
+    _checkRevision(revision);
 
     final response = await _httpClient.send(
       Request(method, uriRequest)
@@ -199,6 +202,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String> headers = const {},
     Map<String, String> fields = const {},
   }) async {
+    final revision = _sessionRevision;
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: {},
@@ -210,6 +214,7 @@ class ApiProvider implements IApiProvider {
       ..fields.addAll(fields)
       ..files.add(file);
 
+    _checkRevision(revision);
     final response = await _httpClient.upload(request);
     final parsed = await _parseResponse(response);
 
@@ -223,6 +228,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String> headers = const {},
     Map<String, String> fields = const {},
   }) async {
+    final revision = _sessionRevision;
     final Uri uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: fields,
@@ -230,6 +236,7 @@ class ApiProvider implements IApiProvider {
 
     final header = await _setupHttpHeader(headers);
 
+    _checkRevision(revision);
     final response = await _httpClient.get(uriRequest, headers: header);
     final parsed = await _parseResponse(response);
     file.writeAsBytesSync(parsed.bodyBytes);
@@ -239,6 +246,19 @@ class ApiProvider implements IApiProvider {
 }
 
 extension _ApiProvider on ApiProvider {
+  int? get _sessionRevision {
+    final configuration = _serverConfiguration;
+    return configuration is ISessionRevision
+        ? (configuration as ISessionRevision).sessionRevision
+        : null;
+  }
+
+  void _checkRevision(int? expected) {
+    if (expected != null && _sessionRevision != expected) {
+      throw ApiProviderSessionError();
+    }
+  }
+
   Future<StreamedResponse> _execute({
     required ApiHttpRequestMethod method,
     required ApiContentType? contentType,
@@ -248,6 +268,7 @@ extension _ApiProvider on ApiProvider {
     Map<String, String?> parameters = const {},
     String? expectedToken,
   }) async {
+    final revision = _sessionRevision;
     final header = await _setupHttpHeader(headers, contentType, expectedToken);
     final uriRequest = _setupHttpRequest(
       path: path,
@@ -257,6 +278,7 @@ extension _ApiProvider on ApiProvider {
       ..headers.addAll(header)
       ..body = body;
 
+    _checkRevision(revision);
     try {
       final client = _httpClient;
       final response = await client.send(myRequest);

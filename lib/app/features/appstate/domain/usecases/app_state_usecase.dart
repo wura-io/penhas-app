@@ -30,34 +30,55 @@ class AppStateUseCase {
   final AnalyticsWrapper _analytics;
 
   Future<Either<Failure, AppStateEntity>> check() async {
+    final revision = _sessionRevision;
     final currentState = await _appStateRepository.check();
     return currentState.fold(
       (failure) => left(failure),
-      (appState) => _processAppState(appState),
+      (appState) => _processAppState(appState, revision),
     );
   }
 
   Future<Either<Failure, AppStateEntity>> update(
     UpdateUserProfileEntity update,
   ) async {
+    final revision = _sessionRevision;
     final currentState = await _appStateRepository.update(update);
 
     return currentState.fold(
       (failure) => left(failure),
-      (appState) => _processAppState(appState),
+      (appState) => _processAppState(appState, revision),
     );
+  }
+
+  int? get _sessionRevision {
+    final configuration = _appConfiguration;
+    return configuration is AppConfiguration
+        ? configuration.sessionRevision
+        : null;
   }
 
   Future<Either<Failure, AppStateEntity>> _processAppState(
     AppStateEntity appStateEntity,
+    int? revision,
   ) async {
-    final userProfile = appStateEntity.userProfile;
-    if (userProfile != null) {
-      await _userProfileStore.save(userProfile);
+    Future<void> persist() async {
+      final userProfile = appStateEntity.userProfile;
+      if (userProfile != null) {
+        await _userProfileStore.save(userProfile);
+      }
+      _analytics.setProperties(appStateEntity.analyticsProps);
+      await _appConfiguration.saveAppModes(appStateEntity.appMode);
+      await _appModulesServices.save(appStateEntity.modules);
     }
-    _analytics.setProperties(appStateEntity.analyticsProps);
-    await _appConfiguration.saveAppModes(appStateEntity.appMode);
-    await _appModulesServices.save(appStateEntity.modules);
+
+    final configuration = _appConfiguration;
+    if (revision != null && configuration is AppConfiguration) {
+      if (!await configuration.runIfSessionCurrent(revision, persist)) {
+        return left(ServerSideSessionFailed());
+      }
+    } else {
+      await persist();
+    }
     return right(appStateEntity);
   }
 }
