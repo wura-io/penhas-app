@@ -159,6 +159,45 @@ void main() {
     verify(() => nativePlayer.dispose()).called(1);
   });
 
+  for (final fails in [false, true]) {
+    test(
+        'dispose ${fails ? 'fails promptly' : 'finishes promptly'} even if native installation stays pending',
+        () async {
+      final installing = Completer<Duration?>();
+      final started = Completer<void>();
+      when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
+        started.complete();
+        return installing.future;
+      });
+      when(() => nativePlayer.dispose()).thenAnswer((_) async {
+        if (fails) throw StateError('native dispose failed');
+      });
+
+      final loading = player.start(audio);
+      await started.future.timeout(const Duration(seconds: 1));
+      final staged = File(verify(() => nativePlayer.setFilePath(captureAny()))
+              .captured
+              .single as String)
+          .parent;
+      final disposing = player.dispose();
+      try {
+        if (fails) {
+          await expectLater(
+              disposing.timeout(const Duration(milliseconds: 200)),
+              throwsStateError);
+        } else {
+          await expectLater(
+              disposing.timeout(const Duration(milliseconds: 200)), completes);
+        }
+        expect(await staged.exists(), isFalse);
+      } finally {
+        installing.completeError(StateError('installation canceled'));
+        expect((await loading).isLeft(), isTrue);
+        await disposing.then<void>((_) {}, onError: (Object _) {});
+      }
+    });
+  }
+
   test('failed pause leaves the natural completion callback active', () async {
     var finished = 0;
     await player.start(audio, onFinished: () => finished++);

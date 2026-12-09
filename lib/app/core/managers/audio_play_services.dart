@@ -134,7 +134,9 @@ class AudioPlayServices implements IAudioPlayServices {
             directory = null; // The player owns this copy until it stops.
             return right(audio);
           } catch (_) {
-            if (installing) {
+            if (_disposed) {
+              _installedAudioId = null;
+            } else if (installing) {
               try {
                 await _player.stop();
                 _installedAudioId = null;
@@ -279,7 +281,7 @@ class AudioPlayServices implements IAudioPlayServices {
     ++_generation;
     _onFinished = null;
     try {
-      await Future.wait([_nativeTail, Future<void>.sync(_player.dispose)]);
+      await _player.dispose();
     } finally {
       await _clearStaging();
     }
