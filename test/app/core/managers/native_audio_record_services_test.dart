@@ -43,24 +43,48 @@ void main() {
     messenger.setMockMethodCallHandler(events, null);
   });
 
-  for (final state in ['stopped', 'failed']) {
-    test('stop checks the terminal $state rather than only the method reply',
+  for (final state in ['stopped', 'failed', 'previous-session']) {
+    test('stop confirms terminal $state belongs to the started session',
         () async {
       final calls = <String>[];
+      String? startedSession;
+      var reads = 0;
+      messenger.setMockMethodCallHandler(events, (_) async => null);
       messenger.setMockMethodCallHandler(methods, (call) async {
         calls.add(call.method);
+        if (call.method == 'configuredOwner') return 'owner';
+        if (call.method == 'start') {
+          startedSession =
+              (call.arguments as Map<Object?, Object?>)['session'] as String;
+          return null;
+        }
         if (call.method == 'stop') return null;
-        if (call.method == 'getState') return {'state': state};
+        if (call.method == 'getState') {
+          if (++reads <= 2) return {'state': 'idle'};
+          return {
+            'state': state == 'failed' ? 'failed' : 'stopped',
+            'session': state == 'previous-session' ? 'older' : startedSession,
+          };
+        }
         throw StateError('Unexpected native call: ${call.method}');
       });
       final recorder = _GrantedRecorder();
       try {
-        if (state == 'failed') {
+        await recorder.start();
+        if (state != 'stopped') {
           await expectLater(recorder.stop(), throwsStateError);
         } else {
           await recorder.stop();
         }
-        expect(calls, ['stop', 'getState']);
+        expect(startedSession, isNotEmpty);
+        expect(calls, [
+          'configuredOwner',
+          'getState',
+          'getState',
+          'start',
+          'stop',
+          'getState'
+        ]);
       } finally {
         await recorder.dispose();
       }

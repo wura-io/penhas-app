@@ -4,6 +4,30 @@ import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
 
 void main() {
+  testWidgets('paused instruction has readable contrast on the page',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SoundRecordWidget(
+            audioActivity: AudioActivity('00:12', 0, status: 'paused')),
+      ),
+    ));
+    final context = tester.element(find.byType(SoundRecordWidget));
+    final scheme = Theme.of(context).colorScheme;
+    final color = tester
+        .widget<Text>(find
+            .text('Gravação interrompida. Pare e inicie uma nova gravação.'))
+        .style!
+        .color!;
+    final lighter = [
+      color.computeLuminance(),
+      scheme.surface.computeLuminance()
+    ].reduce((a, b) => a > b ? a : b);
+    final darker = [color.computeLuminance(), scheme.surface.computeLuminance()]
+        .reduce((a, b) => a < b ? a : b);
+    expect((lighter + 0.05) / (darker + 0.05), greaterThanOrEqualTo(4.5));
+  });
+
   testWidgets('paused instruction fits at 200 percent text scale',
       (tester) async {
     tester.view.physicalSize = const Size(320, 400);

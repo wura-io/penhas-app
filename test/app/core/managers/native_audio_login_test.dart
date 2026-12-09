@@ -35,6 +35,7 @@ void main() {
       () async {
     final storage = _Storage();
     Map<String, dynamic>? persisted;
+    String? recordedSession;
     final owners = <String>[];
     var online = true;
     var requests = 0;
@@ -71,8 +72,9 @@ void main() {
           }
           return null;
         case 'getState':
-          return {'state': 'stopped'};
+          return {'state': 'stopped', 'session': recordedSession};
         case 'start':
+          recordedSession = args!['session'] as String;
           owners.add(persisted!['owner'] as String);
       }
       return null;

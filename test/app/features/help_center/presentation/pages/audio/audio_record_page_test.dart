@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -9,6 +10,8 @@ import 'package:penhas/app/features/help_center/presentation/pages/audio/audio_r
 import 'package:penhas/app/features/help_center/presentation/pages/audio/audio_record_page.dart';
 
 class _Controller extends Mock implements AudioRecordController {}
+
+class _Navigator extends Mock implements IModularNavigator {}
 
 void main() {
   for (final status in ['paused', 'resuming']) {
@@ -34,6 +37,84 @@ void main() {
       verify(() => controller.stopAudioRecord()).called(1);
     });
   }
+
+  testWidgets('start without a native session can close without saving',
+      (tester) async {
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('permission denied'));
+    when(() => controller.stopAudioRecord())
+        .thenThrow(StateError('no session'));
+    when(() => controller.closeWithoutSaving())
+        .thenAnswer((_) async => navigator.pop(false));
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    verifyNever(() => controller.stopAudioRecord());
+  });
+
+  testWidgets('failed stop retains recovery warning and offers a safe exit',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenThrow(PlatformException(code: 'finalization'));
+    when(() => controller.closeWithoutSaving())
+        .thenAnswer((_) async => navigator.pop(false));
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    updates.add(AudioActivity('00:05:50', 0,
+        status: 'paused', recoveryWarnings: const ['incomplete']));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    expect(
+        find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
+    expect(find.text('Fechar sem confirmar salvamento'), findsOneWidget);
+    await tester.tap(find.text('Fechar sem confirmar salvamento'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    verify(() => controller.stopAudioRecord()).called(1);
+  });
+
+  testWidgets('paused guidance fits the full page at 200 percent text scale',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+      data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+      child: AudioRecordPage(controller: controller),
+    )));
+    expect(tester.takeException(), isNull, reason: 'initial layout');
+    updates.add(AudioActivity('00:05:50', 0, status: 'paused'));
+    await tester.pump();
+
+    expect(tester.takeException(), isNull);
+    expect(find.text('Gravação interrompida. Pare e inicie uma nova gravação.'),
+        findsOneWidget);
+  });
 
   testWidgets('recording and interruptions expose only stop, not gap details',
       (tester) async {

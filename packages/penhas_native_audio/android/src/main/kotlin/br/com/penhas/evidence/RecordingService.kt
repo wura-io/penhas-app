@@ -20,6 +20,10 @@ internal fun SessionState.channelState(): Map<String, Any> = mapOf(
     "recoveryWarnings" to events.filter { it.type == "recovery_warning" }.map { it.reason }.distinct(),
 )
 
+internal fun terminalStopError(terminal: Map<String, Any>): String? =
+    if (terminal["state"] == "stopped" && terminal["message"] == null) null
+    else terminal["message"] as? String ?: "Recording finalization not confirmed"
+
 internal object NativeRuntime {
     @Volatile var state: Map<String, Any> = mapOf("type" to "state", "state" to "idle")
     @Volatile var stopRequested = false
@@ -27,7 +31,7 @@ internal object NativeRuntime {
     private var initialized = false
     var listener: ((Map<String, Any>) -> Unit)? = null
     var startReply: ((String?) -> Unit)? = null
-    val stopReplies = mutableListOf<() -> Unit>()
+    val stopReplies = mutableListOf<(String?) -> Unit>()
     val controls = java.util.concurrent.LinkedBlockingQueue<Pair<String, (String?) -> Unit>>()
     val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -47,7 +51,11 @@ internal object NativeRuntime {
         main.post { listener?.invoke(event) }
     }
     fun started(error: String? = null) { main.post { startReply?.invoke(error); startReply = null } }
-    fun stopped() { main.post { stopReplies.toList().forEach { it() }; stopReplies.clear() } }
+    fun stopped(error: String? = null) {
+        val pending = stopReplies.toList()
+        stopReplies.clear()
+        main.post { pending.forEach { it(error) } }
+    }
     fun controlCompleted(reply: (String?) -> Unit, error: String? = null) { main.post { reply(error) } }
 }
 
@@ -62,7 +70,7 @@ class RecordingService : Service() {
         terminalState = null
         NativeRuntime.active = false
         NativeRuntime.emit(terminal)
-        NativeRuntime.stopped()
+        NativeRuntime.stopped(terminalStopError(terminal))
     }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

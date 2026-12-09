@@ -36,4 +36,13 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
     await _audioServices.stop();
     await _audioServices.dispose();
   }
+
+  Future<void> closeWithoutSaving() async {
+    try {
+      await _audioServices.dispose();
+    } catch (_) {
+      // Resource cleanup must not trap the user after an unconfirmed stop.
+    }
+    Modular.to.pop(false);
+  }
 }

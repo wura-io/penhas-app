@@ -106,19 +106,26 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                       color: Colors.white,
                       size: 42,
                     ),
-                    Semantics(
-                      container: true,
-                      identifier: 'audio-duration',
-                      child: Text(
-                        widget.audioActivity?.time ?? '',
-                        style: const TextStyle(
-                          fontFamily: 'Lato',
-                          fontSize: 35.0,
-                          color: Colors.white,
-                          fontWeight: FontWeight.normal,
+                    if (widget.audioActivity?.time.isNotEmpty ?? false)
+                      Semantics(
+                        container: true,
+                        identifier: 'audio-duration',
+                        child: SizedBox(
+                          width: 180,
+                          child: FittedBox(
+                            fit: BoxFit.scaleDown,
+                            child: Text(
+                              widget.audioActivity!.time,
+                              style: const TextStyle(
+                                fontFamily: 'Lato',
+                                fontSize: 35.0,
+                                color: Colors.white,
+                                fontWeight: FontWeight.normal,
+                              ),
+                            ),
+                          ),
                         ),
                       ),
-                    ),
                     if (status != 'paused')
                       Semantics(
                         container: true,
@@ -144,8 +151,8 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                 child: Text(
                   label,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(
-                    color: DesignSystemColors.easterPurple,
+                  style: TextStyle(
+                    color: Theme.of(context).colorScheme.onSurface,
                     fontSize: 14,
                   ),
                 ),

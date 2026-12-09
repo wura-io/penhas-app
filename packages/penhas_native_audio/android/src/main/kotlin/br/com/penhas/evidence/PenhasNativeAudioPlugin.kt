@@ -33,9 +33,11 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
         when (call.method) {
             "getState" -> perform(call, result)
             "start" -> start(call, result)
-            "stop" -> stop { result.success(null) }
+            "stop" -> stop { error ->
+                if (error == null) result.success(null) else result.error("recording", error, null)
+            }
             "pause", "resume" -> control(call, result)
-            "suspend" -> stop { perform(call, result) }
+            "suspend" -> stop { _ -> perform(call, result) }
             "configure", "configuredOwner", "list", "retry", "recoveryHistory" -> perform(call, result)
             else -> result.notImplemented()
         }
@@ -78,10 +80,10 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
         NativeRuntime.active = false
         NativeRuntime.emit(mapOf("type" to "state", "state" to "failed", "message" to (error.message ?: "Start failed")))
         NativeRuntime.started(error.message ?: "Start failed")
-        NativeRuntime.stopped()
+        NativeRuntime.stopped(error.message ?: "Start failed")
     }
-    private fun stop(done: () -> Unit) {
-        if (!NativeRuntime.active) { done(); return }
+    private fun stop(done: (String?) -> Unit) {
+        if (!NativeRuntime.active) { done(null); return }
         NativeRuntime.stopReplies.add(done); NativeRuntime.stopRequested = true
     }
     private fun perform(call: MethodCall, result: MethodChannel.Result) {

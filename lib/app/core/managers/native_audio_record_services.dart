@@ -93,6 +93,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   final _progress = StreamController<AudioActivity>.broadcast();
   StreamSubscription<Map<String, dynamic>>? _subscription;
   String _time = '00:00:00';
+  String? _activeSession;
 
   @override
   Stream<AudioActivity> get onProgress => _progress.stream;
@@ -109,6 +110,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
     if (['recording', 'starting', 'interrupted', 'resuming', 'paused']
         .contains(current['state'])) {
       _listen();
+      _activeSession = current['session'] as String?;
       _onEvent(current);
       return;
     }
@@ -117,19 +119,33 @@ class NativeAudioRecordServices extends AudioPermissionServices
       throw StateError('Microphone permission was not granted');
     }
     _listen();
-    final recovered = await _native.getState();
-    if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
-        recovered['state'] == 'needs_user_action') {
-      _onEvent(recovered);
+    try {
+      final recovered = await _native.getState();
+      if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
+          recovered['state'] == 'needs_user_action') {
+        _onEvent(recovered);
+      }
+      final (_, maximum) = await durations();
+      final session = const Uuid().v4();
+      _activeSession = session;
+      await _native.start(
+          session: session,
+          chunkSeconds: 5,
+          maxSeconds: maximum,
+          owner: identity.owner,
+          endpoint: identity.endpoint,
+          token: identity.token);
+    } catch (error, stack) {
+      _activeSession = null;
+      try {
+        await _native.stop();
+      } catch (_) {
+        // Preserve the original start failure.
+      }
+      await _subscription?.cancel();
+      _subscription = null;
+      Error.throwWithStackTrace(error, stack);
     }
-    final (_, maximum) = await durations();
-    await _native.start(
-        session: const Uuid().v4(),
-        chunkSeconds: 5,
-        maxSeconds: maximum,
-        owner: identity.owner,
-        endpoint: identity.endpoint,
-        token: identity.token);
   }
 
   void _listen() {
@@ -163,10 +179,19 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> stop() async {
-    await _native.stop();
-    final terminal = await _native.getState();
-    if (terminal['state'] != 'stopped') {
-      throw StateError('Recording finalization was not confirmed');
+    final expectedSession = _activeSession;
+    if (expectedSession == null) {
+      throw StateError('Recording session is not available for finalization');
+    }
+    try {
+      await _native.stop();
+      final terminal = await _native.getState();
+      if (terminal['session'] != expectedSession ||
+          terminal['state'] != 'stopped') {
+        throw StateError('Recording finalization was not confirmed');
+      }
+    } finally {
+      _activeSession = null;
     }
   }
 

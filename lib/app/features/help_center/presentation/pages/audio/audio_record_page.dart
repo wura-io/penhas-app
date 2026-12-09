@@ -26,21 +26,26 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   AudioActivity? _audioActivity;
   StreamSubscription? _streamSubscription;
   bool _stopping = false;
+  bool _startFailed = false;
+  bool _stopFailed = false;
   AudioRecordController get controller => widget.controller;
 
   Future<void> _stopRecording() async {
     if (_stopping) return;
     _stopping = true;
     try {
-      await controller.stopAudioRecord();
+      if (_startFailed || _stopFailed) {
+        await controller.closeWithoutSaving();
+      } else {
+        await controller.stopAudioRecord();
+      }
     } catch (_) {
       if (!mounted) return;
-      setState(() => _audioActivity =
-          AudioActivity(_audioActivity?.time ?? '', 0, status: 'failed'));
+      setState(() => _stopFailed = true);
       showSnackBar(
         scaffoldKey: _scaffoldKey,
         message:
-            'Não foi possível salvar a gravação. Verifique o armazenamento e tente novamente.',
+            'Não foi possível salvar a gravação. Feche sem confirmar e verifique o áudio preservado.',
       );
     } finally {
       _stopping = false;
@@ -55,7 +60,10 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
         await controller.startAudioRecord();
       } catch (_) {
         if (!mounted) return;
-        setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
+        setState(() {
+          _startFailed = true;
+          _audioActivity = AudioActivity('', 0, status: 'error');
+        });
         showSnackBar(
             scaffoldKey: _scaffoldKey,
             message: 'Não foi possível iniciar a gravação.');
@@ -99,14 +107,19 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              SizedBox(
-                height: _audioActivity?.status == 'paused' ? 340 : 280,
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
                 child: SoundRecordWidget(
                   audioActivity: _audioActivity,
                   onPressed: () => _stopRecording(),
                 ),
               ),
               AudioRecordControls(activity: _audioActivity),
+              if (_stopFailed)
+                TextButton(
+                  onPressed: _stopRecording,
+                  child: const Text('Fechar sem confirmar salvamento'),
+                ),
             ],
           ),
         ),
