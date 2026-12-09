@@ -20,6 +20,13 @@ class _Configuration implements IApiServerConfigure {
   Future<String> get userAgent async => 'test';
 }
 
+class _AwaitingConfiguration extends _Configuration {
+  final tokenRead = Completer<String?>();
+
+  @override
+  Future<String?> get apiToken => tokenRead.future;
+}
+
 class _GrantedRecorder extends NativeAudioRecordServices {
   _GrantedRecorder({http.Client? client, IApiServerConfigure? configuration})
       : super(
@@ -214,6 +221,51 @@ void main() {
       await expectLater(recorder.stop(), throwsStateError);
       expect(stops, 1);
     } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('stop waits for a preflight session but not for the first sample',
+      () async {
+    final configuration = _AwaitingConfiguration();
+    final nativeStart = Completer<void>();
+    final startRequested = Completer<void>();
+    String? startedSession;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        startedSession = (call.arguments as Map)['session'] as String;
+        startRequested.complete();
+        await nativeStart.future;
+        return null;
+      }
+      if (call.method == 'stop') {
+        stops++;
+        expect((call.arguments as Map)['session'], startedSession);
+        return {'state': 'stopped', 'session': startedSession};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(configuration: configuration);
+    final starting = recorder.start();
+    try {
+      final stopping = recorder.stop().then((_) => true, onError: (_) => false);
+      configuration.tokenRead.complete('test-only');
+      await startRequested.future.timeout(const Duration(seconds: 1));
+      expect(await stopping.timeout(const Duration(seconds: 1)), isTrue);
+      expect(stops, 1);
+      expect(nativeStart.isCompleted, isFalse);
+      nativeStart.completeError(StateError('stopped before first sample'));
+      await expectLater(starting, throwsA(isA<PlatformException>()));
+    } finally {
+      final handled = starting.then<void>((_) {}, onError: (Object _) {});
+      if (!nativeStart.isCompleted) {
+        nativeStart.completeError(StateError('test cleanup'));
+      }
+      await handled;
       await recorder.dispose();
     }
   });

@@ -37,16 +37,18 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     try {
       await controller.startAudioRecord();
     } catch (_) {
+      if (mounted) {
+        setState(() {
+          _startFailed = true;
+          _audioActivity = AudioActivity('', 0, status: 'error');
+        });
+      }
       try {
         await controller.dispose();
       } catch (_) {
         // Still allow the user to leave without claiming a saved recording.
       }
       if (!mounted) return;
-      setState(() {
-        _startFailed = true;
-        _audioActivity = AudioActivity('', 0, status: 'error');
-      });
       showSnackBar(
           scaffoldKey: _scaffoldKey,
           message: 'Não foi possível iniciar a gravação.');
@@ -124,15 +126,20 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       }
     });
     try {
-      await _starting;
       if (!mounted) return;
       if (_startFailed) {
+        await _starting;
         Modular.to.pop(false);
         return;
       }
       await controller.stopAudioRecord();
     } catch (_) {
       if (!mounted) return;
+      if (_startFailed) {
+        await _starting;
+        Modular.to.pop(false);
+        return;
+      }
       setState(() {
         _stopping = false;
         _stopFailed = true;
