@@ -123,6 +123,59 @@ void main() {
       verifyNever(() => audiosRepository.fetch());
     });
 
+    test('old pending upload lookup cannot restore a deleted recording',
+        () async {
+      final oldPending = Completer<List<Map<String, String>>>();
+      final freshPending = Completer<List<Map<String, String>>>();
+      final freshStarted = Completer<void>();
+      var pendingCalls = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
+        if (++pendingCalls == 1) return oldPending.future;
+        freshStarted.complete();
+        return freshPending.future;
+      });
+      var fetches = 0;
+      when(() => audiosRepository.fetch()).thenAnswer((_) async => right(
+          AudioModel(
+              audioList: ++fetches == 1 ? [audioReference] : [],
+              message: 'Lista atual')));
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+
+      final older = sut.loadPage();
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      final deletion = sut.delete(audioReference);
+      await freshStarted.future;
+      freshPending.complete([]);
+      await deletion;
+      expect(loadedTiles(sut.currentState), isEmpty);
+
+      oldPending.complete([]);
+      await older;
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('a successful delete with failed reload reports incomplete refresh',
+        () async {
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch())
+          .thenAnswer((_) async => left(ServerFailure()));
+
+      await expectLater(sut.delete(audioReference), throwsA(isA<Exception>()));
+      verify(() => audiosRepository.delete(audioReference)).called(1);
+    });
+
+    test('a failed pending upload lookup is not a failed delete', () async {
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audioSyncManager.pendingUploads())
+          .thenThrow(StateError('offline queue unavailable'));
+
+      await expectLater(sut.delete(audioReference), throwsA(isA<Exception>()));
+      verify(() => audiosRepository.delete(audioReference)).called(1);
+    });
+
     group('loadPage', () {
       test('audit-only sessions are labeled and cannot be played', () async {
         when(() => audioSyncManager.pendingUploads()).thenAnswer((_) async => [

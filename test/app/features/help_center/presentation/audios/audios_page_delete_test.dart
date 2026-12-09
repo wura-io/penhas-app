@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,6 +39,7 @@ void main() {
   late _Controller controller;
   late List<AudioEntity> recordings;
   late bool failDelete;
+  late bool failRefresh;
 
   setUpAll(() async {
     await initializeDateFormatting('pt_BR');
@@ -46,6 +49,7 @@ void main() {
   setUp(() {
     repository = _Repository();
     failDelete = false;
+    failRefresh = false;
     recordings = [
       AudioEntity(
         id: 'recording-id',
@@ -56,8 +60,9 @@ void main() {
         isRequestGranted: false,
       ),
     ];
-    when(() => repository.fetch()).thenAnswer((_) async =>
-        right(AudioModel(audioList: recordings, message: 'Suas gravações')));
+    when(() => repository.fetch()).thenAnswer((_) async => failRefresh
+        ? left(ServerFailure())
+        : right(AudioModel(audioList: recordings, message: 'Suas gravações')));
     when(() => repository.delete(any())).thenAnswer((_) async {
       if (failDelete) return left(ServerFailure());
       recordings = [];
@@ -121,5 +126,39 @@ void main() {
     expect(find.byTooltip('Mais opções'), findsOneWidget);
     expect(find.text('Esse áudio foi apagado'), findsNothing);
     expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('deleted on server but refresh failed shows an accurate warning',
+      (tester) async {
+    await openDelete(tester);
+    failRefresh = true;
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    verify(() => repository.delete(any())).called(1);
+    expect(find.text('Esse áudio foi apagado'), findsNothing);
+    expect(find.text('Áudio apagado, mas não foi possível atualizar a lista.'),
+        findsOneWidget);
+  });
+
+  testWidgets('delete completion cannot reveal its snackbar on another route',
+      (tester) async {
+    final deleted = Completer<Either<Failure, ValidField>>();
+    when(() => repository.delete(any())).thenAnswer((_) => deleted.future);
+    await openDelete(tester);
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    final page = tester.element(find.byType(AudiosPage));
+    unawaited(Navigator.of(page).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Outra rota')))));
+    await tester.pumpAndSettle();
+    expect(find.text('Outra rota'), findsOneWidget);
+
+    recordings = [];
+    deleted.complete(right(const ValidField(message: '')));
+    await tester.pumpAndSettle();
+    expect(find.text('Esse áudio foi apagado'), findsNothing);
+    expect(find.text('Outra rota'), findsOneWidget);
   });
 }

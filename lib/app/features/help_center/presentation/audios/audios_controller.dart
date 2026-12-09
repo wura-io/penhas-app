@@ -21,6 +21,12 @@ import '../../domain/states/audios_state.dart';
 
 part 'audios_controller.g.dart';
 
+class AudioDeleteRefreshFailure implements Exception {
+  AudioDeleteRefreshFailure([this.cause]);
+
+  final Object? cause;
+}
+
 class AudiosController extends _AudiosControllerBase with _$AudiosController {
   AudiosController({
     required IAudiosRepository audiosRepository,
@@ -41,6 +47,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   final IAudioSyncManager _audioSyncManager;
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
+  int _loadVersion = 0;
 
   @observable
   ObservableFuture<Either<Failure, AudioModel>>? _fetchProgress;
@@ -88,16 +95,20 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   }
 
   @action
-  Future<void> loadPage() async {
+  Future<void> loadPage() async => _reloadPage();
+
+  Future<bool> _reloadPage() async {
+    final version = ++_loadVersion;
     errorMessage = '';
     _fetchProgress = ObservableFuture(_audiosRepository.fetch());
 
     final Either<Failure, AudioModel> response = await _fetchProgress!;
-
+    if (version != _loadVersion) return false;
     await response.fold(
-      (failure) => handleLoadPageError(failure),
-      (session) => handleLoadSession(session),
+      (failure) => handleLoadPageError(failure, version),
+      (session) => handleLoadSession(session, version),
     );
+    return version == _loadVersion && response.isRight();
   }
 
   @action
@@ -112,7 +123,14 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
         errorMessage = message;
         throw StateError(message);
       },
-      (session) => loadPage(),
+      (session) async {
+        try {
+          if (!await _reloadPage()) throw AudioDeleteRefreshFailure();
+        } catch (error) {
+          if (error is AudioDeleteRefreshFailure) rethrow;
+          throw AudioDeleteRefreshFailure(error);
+        }
+      },
     );
   }
 
@@ -147,11 +165,12 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 }
 
 extension _AudiosControllerBasePrivate on _AudiosControllerBase {
-  Future<void> handleLoadSession(AudioModel session) async {
+  Future<void> handleLoadSession(AudioModel session, int version) async {
     final List<AudioPlayTileEntity> audios =
         session.audioList.map((e) => buildTile(e)).toList();
 
     final pending = await _audioSyncManager.pendingUploads();
+    if (version != _loadVersion) return;
     final optimisticTiles = pending.map(buildPendingTile).toList();
 
     currentState = AudiosState.loaded(
@@ -160,9 +179,10 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     );
   }
 
-  Future<void> handleLoadPageError(Failure failure) async {
+  Future<void> handleLoadPageError(Failure failure, int version) async {
     final message = mapFailureMessage(failure);
     final pending = await _audioSyncManager.pendingUploads();
+    if (version != _loadVersion) return;
     if (pending.isNotEmpty) {
       currentState =
           AudiosState.loaded(pending.map(buildPendingTile).toList(), message);
