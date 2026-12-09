@@ -198,6 +198,37 @@ void main() {
     });
   }
 
+  testWidgets('failed start before stop reply cannot claim a saved capture',
+      (tester) async {
+    final starting = Completer<void>();
+    final stopping = Completer<void>();
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenAnswer((_) => starting.future);
+    when(() => controller.stopAudioRecord()).thenAnswer((_) => stopping.future);
+    when(() => controller.dispose()).thenAnswer((_) async {});
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    verify(() => controller.stopAudioRecord()).called(1);
+    starting.completeError(StateError('no first sample'));
+    await tester.pump();
+    verifyNever(() => navigator.pop(false));
+
+    stopping.completeError(StateError('no saved samples'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+  });
+
   testWidgets('failed finalization can exit without claiming a saved audio',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();
