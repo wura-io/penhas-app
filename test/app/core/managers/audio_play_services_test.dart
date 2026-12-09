@@ -14,7 +14,38 @@ class _Sync extends Mock implements IAudioSyncManager {}
 
 class _Player extends Mock implements AudioPlayer {}
 
+class _Directory extends Mock implements Directory {}
+
+class _File extends Mock implements File {}
+
+class _RandomAccessFile extends Mock implements RandomAccessFile {}
+
 void main() {
+  test('staging cleanup continues if its second existence probe fails',
+      () async {
+    final failed = _Directory();
+    final healthy = _Directory();
+    var probes = 0;
+    when(() => failed.exists()).thenAnswer((_) async {
+      if (++probes == 1) return true;
+      throw const FileSystemException('probe unavailable');
+    });
+    when(() => failed.delete(recursive: true))
+        .thenThrow(const FileSystemException('directory busy'));
+    when(() => healthy.exists()).thenAnswer((_) async => true);
+    when(() => healthy.delete(recursive: true))
+        .thenAnswer((_) async => healthy);
+    final staged = <Directory>{failed, healthy};
+
+    for (final directory in staged.toList()) {
+      await cleanupPlaybackStagingDirectory(directory, staged);
+    }
+
+    expect(staged, contains(failed));
+    expect(staged, isNot(contains(healthy)));
+    verify(() => healthy.delete(recursive: true)).called(1);
+  });
+
   final audio = AudioEntity(
       id: 'audio',
       audioDuration: '1s',
@@ -157,6 +188,46 @@ void main() {
     }
     expect((await loading).isLeft(), isTrue);
     verify(() => nativePlayer.dispose()).called(1);
+  });
+
+  test('disposal sweeps the staging copy while file preparation is pending',
+      () async {
+    final source = _File();
+    final handle = _RandomAccessFile();
+    final parent = _Directory();
+    final staging = _Directory();
+    final copying = Completer<void>();
+    final copied = Completer<File>();
+    var exists = true;
+    when(() => sync.cache(audio)).thenAnswer((_) async => right(source));
+    when(() => source.open()).thenAnswer((_) async => handle);
+    when(() => handle.read(12)).thenAnswer((_) => cached.readAsBytes());
+    when(() => handle.close()).thenAnswer((_) async {});
+    when(() => source.parent).thenReturn(parent);
+    when(() => parent.createTemp(any())).thenAnswer((_) async => staging);
+    when(() => staging.path).thenReturn('${directory.path}/playback-copy');
+    when(() => source.copy(any())).thenAnswer((_) {
+      copying.complete();
+      return copied.future;
+    });
+    when(() => staging.exists()).thenAnswer((_) async => exists);
+    when(() => staging.delete(recursive: true)).thenAnswer((_) async {
+      exists = false;
+      return staging;
+    });
+
+    final loading = player.start(audio);
+    await copying.future.timeout(const Duration(seconds: 1));
+    try {
+      await player.dispose().timeout(const Duration(milliseconds: 200));
+      expect(exists, isFalse);
+      exists = true; // A late copy can recreate the folder after disposal.
+    } finally {
+      copied.complete(source);
+      expect((await loading).isLeft(), isTrue);
+    }
+    expect(exists, isFalse);
+    verifyNever(() => nativePlayer.setFilePath(any()));
   });
 
   for (final fails in [false, true]) {

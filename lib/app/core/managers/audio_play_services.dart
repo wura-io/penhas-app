@@ -12,6 +12,21 @@ import 'audio_sync_manager.dart';
 typedef OnFinished = void Function();
 typedef OnPlaybackError = void Function(Object error);
 
+Future<void> cleanupPlaybackStagingDirectory(
+    Directory directory, Set<Directory> staging) async {
+  try {
+    if (await directory.exists()) await directory.delete(recursive: true);
+    staging.remove(directory);
+  } catch (error, stack) {
+    logError(error, stack);
+    try {
+      if (!await directory.exists()) staging.remove(directory);
+    } catch (probeError, probeStack) {
+      logError(probeError, probeStack);
+    }
+  }
+}
+
 abstract class IAudioPlayServices {
   Future<Either<Failure, AudioEntity>> start(
     AudioEntity audio, {
@@ -31,6 +46,7 @@ class AudioPlayServices implements IAudioPlayServices {
   final IAudioSyncManager _audioSyncManager;
   final AudioPlayer _player;
   final _staging = <Directory>{};
+  final _preparing = <Directory>{};
   Future<void> _nativeTail = Future<void>.value();
   String? _installedAudioId;
   int _generation = 0;
@@ -83,6 +99,10 @@ class AudioPlayServices implements IAudioPlayServices {
                 ? 'wav'
                 : 'aac';
         directory = await file.parent.createTemp('playback-');
+        _preparing.add(directory);
+        if (_disposed || loadGeneration != _loadGeneration) {
+          return left(FileSystemFailure());
+        }
         final copy = await file.copy('${directory.path}/audio.$extension');
         return await _withPlayer<Either<Failure, AudioEntity>>(() async {
           if (_disposed || loadGeneration != _loadGeneration) {
@@ -122,6 +142,7 @@ class AudioPlayServices implements IAudioPlayServices {
           var installing = false;
           try {
             installing = true;
+            _preparing.remove(directory);
             _staging.add(directory!);
             await _player.setFilePath(copy.path);
             _installedAudioId = audio.id;
@@ -157,18 +178,9 @@ class AudioPlayServices implements IAudioPlayServices {
       } finally {
         final staged = directory;
         if (staged != null) {
-          try {
-            if (await staged.exists()) await staged.delete(recursive: true);
-            _staging.remove(staged);
-          } catch (error, stack) {
-            // The player or dispose may still be releasing this copy.
-            if (await staged.exists()) {
-              _staging.add(staged);
-              logError(error, stack);
-            } else {
-              _staging.remove(staged);
-            }
-          }
+          _preparing.remove(staged);
+          _staging.add(staged);
+          await cleanupPlaybackStagingDirectory(staged, _staging);
         }
       }
     });
@@ -258,18 +270,13 @@ class AudioPlayServices implements IAudioPlayServices {
     }));
   }
 
-  Future<void> _clearStaging() async {
-    for (final directory in _staging.toList()) {
-      try {
-        if (await directory.exists()) await directory.delete(recursive: true);
-        _staging.remove(directory);
-      } catch (error, stack) {
-        if (await directory.exists()) {
-          logError(error, stack);
-        } else {
-          _staging.remove(directory);
-        }
-      }
+  Future<void> _clearStaging({bool includePreparing = false}) async {
+    for (final directory in {
+      ..._staging,
+      if (includePreparing) ..._preparing,
+    }) {
+      if (includePreparing) _staging.add(directory);
+      await cleanupPlaybackStagingDirectory(directory, _staging);
     }
   }
 
@@ -283,7 +290,7 @@ class AudioPlayServices implements IAudioPlayServices {
     try {
       await _player.dispose();
     } finally {
-      await _clearStaging();
+      await _clearStaging(includePreparing: true);
     }
   }
 }
