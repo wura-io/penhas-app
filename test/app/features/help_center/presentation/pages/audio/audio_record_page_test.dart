@@ -13,6 +13,32 @@ class _Controller extends Mock implements AudioRecordController {}
 class _Navigator extends Mock implements IModularNavigator {}
 
 void main() {
+  testWidgets('automatic stop awaits explicit persistence confirmation',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final confirmation = Completer<void>();
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenAnswer((_) => confirmation.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    updates.add(AudioActivity('00:15:00', 0, status: 'stopped'));
+    await tester.pump();
+    expect(find.text('Salvo neste aparelho'), findsOneWidget);
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    expect(find.text('Confirmando salvamento'), findsOneWidget);
+    confirmation.completeError(StateError('signed transition missing'));
+    await tester.pump();
+    expect(find.text('Salvamento não confirmado'), findsOneWidget);
+  });
+
   testWidgets('terminal event cannot claim a save after confirmation fails',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();

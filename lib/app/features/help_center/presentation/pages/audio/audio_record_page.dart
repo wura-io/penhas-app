@@ -113,7 +113,16 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
 
   Future<void> _stop() async {
     if (_stopping || _stopFailed) return;
-    setState(() => _stopping = true);
+    setState(() {
+      _stopping = true;
+      final activity = _audioActivity;
+      if (activity?.status == 'stopped') {
+        _audioActivity = AudioActivity(activity!.time, activity.decibels,
+            status: 'finalizing',
+            recoveryWarnings: activity.recoveryWarnings,
+            gaps: activity.gaps);
+      }
+    });
     try {
       await _starting;
       if (!mounted) return;
