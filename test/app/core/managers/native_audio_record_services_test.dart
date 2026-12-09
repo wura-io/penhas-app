@@ -200,7 +200,8 @@ void main() {
     });
   }
 
-  test('an iOS stop exception cannot turn into success on retry', () async {
+  test('an iOS stop exception retains the session until confirmation',
+      () async {
     messenger.setMockMethodCallHandler(events, (_) async => null);
     String? session;
     var stateReads = 0;
@@ -217,10 +218,12 @@ void main() {
         return null;
       }
       if (call.method == 'stop') {
-        if (++stops == 1) {
+        stops++;
+        if (stops == 1) {
           throw PlatformException(code: 'finalization', message: 'disk failed');
         }
-        return null;
+        if (stops == 2) return null;
+        return {'state': 'stopped', 'session': session};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -229,7 +232,8 @@ void main() {
       await recorder.start();
       await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
       await expectLater(recorder.stop(), throwsStateError);
-      expect(stops, 1);
+      await recorder.stop();
+      expect(stops, 3);
     } finally {
       await recorder.dispose();
     }

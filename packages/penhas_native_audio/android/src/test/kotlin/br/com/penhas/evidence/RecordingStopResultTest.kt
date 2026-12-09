@@ -115,6 +115,9 @@ class RecordingStopResultTest {
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(listOf("transition cleanup failed"), replies)
+        assertThrows(IllegalStateException::class.java) {
+            store.confirmedStopped(session, "owner")
+        }
         assertEquals(0, NativeRuntime.stopReplies.size)
     }
 
