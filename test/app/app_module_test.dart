@@ -147,6 +147,8 @@ void main() {
       ..hashDeletion = Completer<void>();
     final hive = _Hive();
     when(() => hive.deleteFromDisk()).thenAnswer((_) async {});
+    when(() => hive.deleteBoxFromDisk('escape_manual_tasks'))
+        .thenAnswer((_) async {});
     cleanGlobals();
     addTearDown(cleanGlobals);
     initModule(AppModule(), replaceBinds: [
