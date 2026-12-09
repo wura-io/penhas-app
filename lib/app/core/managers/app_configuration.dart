@@ -65,6 +65,8 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final FlutterBackgroundService _flutterBackgroundService;
   final http.Client? _nativeAudioClient;
   Future<void>? _logoutInFlight;
+  int _tokenRequestVersion = 0;
+  int? _logoutRequestVersion;
   Future<void> _sessionTail = Future<void>.value();
   Object? _cleanupFailure;
   StackTrace? _cleanupStack;
@@ -88,7 +90,13 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   Future<AuthorizationStatus> get authorizationStatus async {
     var value = '';
     try {
+      if (await _storage.get(_cleanupPendingKey) != null) {
+        return AuthorizationStatus.anonymous;
+      }
       value = await apiToken;
+      if (await _storage.get(_cleanupPendingKey) != null) {
+        return AuthorizationStatus.anonymous;
+      }
     } catch (e, stack) {
       logError(e, stack);
     }
@@ -101,10 +109,16 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final Uri penhasServer;
 
   @override
-  Future<void> saveApiToken({required String? token}) =>
-      _serializeSession(() => _saveApiToken(token));
+  Future<void> saveApiToken({required String? token}) {
+    _tokenRequestVersion++;
+    return _serializeSession(() => _saveApiToken(token));
+  }
 
   Future<void> _saveApiToken(String? token) async {
+    if (_cleanupFailure != null ||
+        await _storage.get(_cleanupPendingKey) != null) {
+      await _performLogout();
+    }
     if (_cleanupFailure != null) {
       Error.throwWithStackTrace(_cleanupFailure!, _cleanupStack!);
     }
@@ -140,9 +154,12 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   @override
   Future<void> logout() {
     final inFlight = _logoutInFlight;
-    if (inFlight != null) return inFlight;
+    if (inFlight != null && _logoutRequestVersion == _tokenRequestVersion) {
+      return inFlight;
+    }
     final operation = _serializeSession(_performLogout);
     _logoutInFlight = operation;
+    _logoutRequestVersion = _tokenRequestVersion;
     return operation.whenComplete(() {
       if (identical(_logoutInFlight, operation)) _logoutInFlight = null;
     });
@@ -150,14 +167,19 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
 
   Future<void> _performLogout() async {
     await PenhasNativeAudio().suspend();
-    await _storage.put(_cleanupPendingKey, 'pending');
+    final cleanupWasPending = await _storage.get(_cleanupPendingKey) != null;
+    if (!cleanupWasPending) {
+      await _storage.put(_cleanupPendingKey, 'pending');
+    }
     try {
       await _storage.delete(_tokenKey);
     } catch (error, stack) {
-      try {
-        await _storage.delete(_cleanupPendingKey);
-      } catch (cleanupError, cleanupStack) {
-        logError(cleanupError, cleanupStack);
+      if (!cleanupWasPending) {
+        try {
+          await _storage.delete(_cleanupPendingKey);
+        } catch (cleanupError, cleanupStack) {
+          logError(cleanupError, cleanupStack);
+        }
       }
       Error.throwWithStackTrace(error, stack);
     }
@@ -176,7 +198,11 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
     try {
       await Future.wait([
         Future<void>.sync(() => _storage.delete(_offlineHash)),
-        Future<void>.sync(() => _hive.deleteFromDisk()),
+        Future<void>.sync(() async {
+          await _hive.deleteFromDisk();
+          // Closed persistent boxes are not included in deleteFromDisk().
+          await _hive.deleteBoxFromDisk('escape_manual_tasks');
+        }),
       ]);
     } catch (error, stack) {
       recordError(error, stack);

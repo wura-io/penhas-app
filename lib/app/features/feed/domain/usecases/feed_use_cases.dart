@@ -54,6 +54,7 @@ class FeedUseCases {
   final int _maxRowsPerRequest;
   String? _nextPage;
   int _sessionGeneration = 0;
+  bool _disposed = false;
 
   List<TweetTiles> _tweetCacheFetch = [];
   final _TweetDetail _tweetReplyMap = {};
@@ -64,6 +65,7 @@ class FeedUseCases {
       BehaviorSubject();
 
   void _invalidateSession() {
+    if (_disposed) return;
     ++_sessionGeneration;
     _nextPage = null;
     _tweetCacheFetch = [];
@@ -73,12 +75,35 @@ class FeedUseCases {
   }
 
   void dispose() {
+    if (_disposed) return;
+    _disposed = true;
+    ++_sessionGeneration;
     final configuration = _configuration;
     if (configuration is Listenable) {
       (configuration as Listenable).removeListener(_invalidateSession);
     }
     _tweetListStreamCtrl.close();
     _tweetDetailsStreamCtrl.close();
+  }
+
+  Future<(bool, String?)> _readCredential() async {
+    try {
+      return (true, await _configuration!.apiToken);
+    } catch (_) {
+      return (false, null);
+    }
+  }
+
+  Future<bool> _sameSession(int generation, String? credential) async {
+    if (_disposed || generation != _sessionGeneration) return false;
+    if (_configuration == null) return true;
+    final (readable, current) = await _readCredential();
+    if (_disposed || generation != _sessionGeneration) return false;
+    if (!readable || credential != current) {
+      _invalidateSession();
+      return false;
+    }
+    return true;
   }
 
   Stream<FeedCache> tweetList() => _tweetListStreamCtrl.stream;
@@ -100,35 +125,60 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, FeedCache>> fetchNewestTweet() async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final request = _newestRequestOption();
     final result = await _repository.fetch(option: request);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map(_prependFetchCache);
   }
 
   Future<Either<Failure, FeedCache>> fetchOldestTweet() async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final request = _oldestRequestOption();
     final result = await _repository.fetch(option: request);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map(_appendFetchCache);
   }
 
   Future<Either<Failure, FeedCache>> reloadTweetFeed() async {
+    if (_disposed) return left(ServerSideSessionFailed());
     _nextPage = null;
     _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch = []));
     return fetchNewestTweet();
   }
 
   Future<Either<Failure, FeedCache>> fetchTweetDetail(String tweetId) async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final option = _buildTweetDetailRequest(tweetId);
     final result = await _repository.fetch(option: option);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map(
       (session) => _buildTweetDetail(session, tweetId),
     );
@@ -138,11 +188,19 @@ class FeedUseCases {
       fetchTweetDetail(tweetId);
 
   Future<Either<Failure, FeedCache>> create(String content) async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final option = TweetCreateRequestOption(message: content);
     final result = await _repository.create(option: option);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map((tweet) {
       _insertCreatedTweetIntoCache(tweet);
       _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch));
@@ -151,7 +209,13 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, FeedCache>> delete(TweetEntity tweet) async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final previousTweetCacheFetch = _tweetCacheFetch.toList();
     final previousTweetReplyMap = _tweetReplyMap.map(
       (key, value) => MapEntry(key, value.toList()),
@@ -163,7 +227,9 @@ class FeedUseCases {
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: '');
     final result = await _repository.delete(option: option);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.fold(
       (failure) {
         _tweetCacheFetch = previousTweetCacheFetch;
@@ -198,10 +264,18 @@ class FeedUseCases {
   Future<Either<Failure, FeedCache>> _processTweetFavorite(
     TweetEngageRequestOption option,
   ) async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final result = await _repository.like(option: option);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map((tweet) {
       _replaceInCache(tweet);
       return FeedCache(tweets: _tweetCacheFetch);
@@ -212,7 +286,13 @@ class FeedUseCases {
     required TweetEntity mainTweet,
     required String comment,
   }) async {
+    if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final option = TweetEngageRequestOption(
       tweetId: mainTweet.id,
       message: comment,
@@ -220,7 +300,9 @@ class FeedUseCases {
 
     final result = await _repository.reply(option: option);
 
-    if (session != _sessionGeneration) return left(ServerSideSessionFailed());
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
     return result.map(
       (repliedTweet) {
         _updateRepliedTweetIntoCache(mainTweet, repliedTweet);
@@ -229,9 +311,21 @@ class FeedUseCases {
     );
   }
 
-  Future<Either<Failure, ValidField>> report(TweetEntity tweet, String reason) {
+  Future<Either<Failure, ValidField>> report(
+      TweetEntity tweet, String reason) async {
+    if (_disposed) return left(ServerSideSessionFailed());
+    final session = _sessionGeneration;
+    final (readable, credential) =
+        _configuration == null ? (true, null) : await _readCredential();
+    if (!readable || _disposed || session != _sessionGeneration) {
+      return left(ServerSideSessionFailed());
+    }
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: reason);
-    return _repository.report(option: option);
+    final result = await _repository.report(option: option);
+    if (!await _sameSession(session, credential)) {
+      return left(ServerSideSessionFailed());
+    }
+    return result;
   }
 
   String? _getTags() {

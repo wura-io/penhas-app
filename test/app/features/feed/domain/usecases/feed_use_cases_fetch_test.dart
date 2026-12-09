@@ -20,11 +20,13 @@ class MockTweetFilterPreference extends Mock implements TweetFilterPreference {}
 
 class _SessionConfiguration extends ChangeNotifier
     implements IApiServerConfigure {
+  String token = 'old-session';
+
   @override
   Uri get baseUri => Uri.parse('https://api.penhas.com.br');
 
   @override
-  Future<String?> get apiToken async => 'old-session';
+  Future<String?> get apiToken async => token;
 
   @override
   Future<String> get userAgent async => 'test';
@@ -169,6 +171,74 @@ void main() {
         expect(result.isLeft(), isTrue);
         expect(timeline.last.tweets, isEmpty);
       });
+      test('credential change before notification discards old fetch result',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final response = Completer<Either<Failure, TweetSessionEntity>>();
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) => response.future);
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+
+        final pending = sut.fetchNewestTweet();
+        await untilCalled(() => repository.fetch(option: any(named: 'option')));
+        configuration.token = 'new-session';
+        response.complete(right(firstSessionResponse));
+
+        expect((await pending).isLeft(), isTrue);
+        expect(timeline, isEmpty);
+      });
+      test('credential change before notification discards old like result',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        final response = Completer<Either<Failure, TweetEntity>>();
+        when(() => repository.like(option: any(named: 'option')))
+            .thenAnswer((_) => response.future);
+        final current = firstSessionResponse.tweets.first as TweetEntity;
+        final pending = sut.like(current);
+        await untilCalled(() => repository.like(option: any(named: 'option')));
+        configuration.token = 'new-session';
+        response.complete(right(current.copyWith(totalLikes: 1)));
+
+        expect((await pending).isLeft(), isTrue);
+      });
+
+      test('disposed feed ignores a pending fetch instead of writing a stream',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final response = Completer<Either<Failure, TweetSessionEntity>>();
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) => response.future);
+
+        final pending = sut.fetchNewestTweet();
+        await untilCalled(() => repository.fetch(option: any(named: 'option')));
+        sut.dispose();
+        response.complete(right(firstSessionResponse));
+
+        expect((await pending).isLeft(), isTrue);
+        expect((await sut.fetchNewestTweet()).isLeft(), isTrue);
+        verify(() => repository.fetch(option: any(named: 'option'))).called(1);
+      });
+
       test(
         'should get the newest tweets',
         () async {

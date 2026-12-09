@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
 
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter/foundation.dart';
@@ -30,6 +31,8 @@ void main() {
     late MockHive mockHive;
     setUp(() {
       mockHive = MockHive();
+      when(() => mockHive.deleteBoxFromDisk('escape_manual_tasks'))
+          .thenAnswer((_) async {});
       localStorage = LocalStorageMock();
       when(() => localStorage.get(cleanupPendingKey))
           .thenAnswer((_) async => null);
@@ -92,6 +95,96 @@ void main() {
         expect(actualAuthorizationStatus, AuthorizationStatus.authenticated);
       },
     );
+
+    test(
+        'pending logout prevents reopening an authenticated session on restart',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      when(() => mockHive.deleteFromDisk())
+          .thenThrow(StateError('cleanup unavailable'));
+      final storage = _MemoryStorage()
+        ..data[apiTokenKey] = 'previous-session'
+        ..data[cleanupPendingKey] = 'pending';
+      final restarted = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+
+      expect(
+          await restarted.authorizationStatus, AuthorizationStatus.anonymous);
+      await expectLater(
+          restarted.saveApiToken(token: 'another-account'), throwsStateError);
+    });
+
+    test('new login retries failed cleanup before publishing another token',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()..data[apiTokenKey] = 'previous-session';
+      var attempts = 0;
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {
+        if (++attempts == 1) throw StateError('temporarily unavailable');
+      });
+      final first = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+      await expectLater(first.logout(), throwsStateError);
+      expect(storage.data[apiTokenKey], isNull);
+      expect(storage.data[cleanupPendingKey], 'pending');
+
+      final restarted = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+      await restarted.saveApiToken(token: 'another-account');
+      expect(attempts, 2);
+      expect(storage.data[cleanupPendingKey], isNull);
+      expect(storage.data[apiTokenKey], 'another-account');
+    });
+
+    test('retrying a failed token deletion keeps an earlier cleanup marker',
+        () async {
+      final storage = _RejectTokenDeleteStorage()
+        ..data[apiTokenKey] = 'previous-session'
+        ..data[cleanupPendingKey] = 'pending';
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final restarted = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+
+      await expectLater(restarted.logout(), throwsStateError);
+      expect(storage.data[cleanupPendingKey], 'pending');
+      expect(
+          await restarted.authorizationStatus, AuthorizationStatus.anonymous);
+    });
 
     test(
       'catch error on `authorizationStatus`',
@@ -466,6 +559,43 @@ void main() {
       expect(notifications, 2);
     });
 
+    test('a logout queued after login removes the newly saved token', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final hash = Completer<void>();
+      final started = Completer<void>();
+      var hashDeletes = 0;
+      final storage = _PendingHashStorage(hash.future, () {
+        hashDeletes++;
+        if (!started.isCompleted) started.complete();
+      })
+        ..data[apiTokenKey] = 'previous-session';
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+
+      final first = configuration.logout();
+      await started.future.timeout(const Duration(seconds: 1));
+      final login = configuration.saveApiToken(token: 'new-session');
+      final second = configuration.logout();
+      hash.complete();
+      await Future.wait([first, login, second]);
+
+      expect(storage.data[apiTokenKey], isNull);
+      expect(hashDeletes, greaterThanOrEqualTo(2));
+    });
+
     test('incomplete cleanup blocks another account after app restart',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -498,10 +628,74 @@ void main() {
           restarted.saveApiToken(token: 'new-session'), throwsStateError);
       expect(storage.data[apiTokenKey], isNull);
     });
+
+    test('logout removes closed persistent box without deleting other files',
+        () async {
+      final root = await Directory.systemTemp.createTemp('penhas-logout-');
+      addTearDown(() async {
+        await Hive.close();
+        Hive.init(null);
+        if (root.existsSync()) root.deleteSync(recursive: true);
+      });
+      Hive.init(root.path);
+      final box = await Hive.openBox('escape_manual_tasks');
+      await box.put('previous-owner', 'private task');
+      await box.close();
+      final boxFile = File('${root.path}/escape_manual_tasks.hive');
+      final unrelated = File('${root.path}/recording.txt')
+        ..writeAsStringSync('keep');
+      expect(boxFile.existsSync(), isTrue);
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()..data[apiTokenKey] = 'previous-session';
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: Hive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+
+      await configuration.logout();
+
+      expect(boxFile.existsSync(), isFalse);
+      expect(unrelated.readAsStringSync(), 'keep');
+    });
   });
 }
 
 class LocalStorageMock extends Mock implements ILocalStorage {}
+
+class _RejectTokenDeleteStorage extends _MemoryStorage {
+  @override
+  Future<void> delete(String key) async {
+    if (key == 'br.com.penhas.tokenServer') {
+      throw StateError('token removal denied');
+    }
+    await super.delete(key);
+  }
+}
+
+class _PendingHashStorage extends _MemoryStorage {
+  _PendingHashStorage(this.firstDelete, this.onHashDelete);
+
+  final Future<void> firstDelete;
+  final void Function() onHashDelete;
+  int deletes = 0;
+
+  @override
+  Future<void> delete(String key) async {
+    if (key == 'br.com.penhas.offlineHash') {
+      onHashDelete();
+      if (++deletes == 1) await firstDelete;
+    }
+    await super.delete(key);
+  }
+}
 
 class _MemoryStorage implements ILocalStorage {
   final data = <String, String>{};
