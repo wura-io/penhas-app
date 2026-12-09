@@ -7,6 +7,7 @@ import 'package:penhas_native_audio/penhas_native_audio.dart';
 import 'package:uuid/uuid.dart';
 
 import '../network/api_server_configure.dart';
+import 'app_configuration.dart' show ISessionRevision;
 import 'audio_record_services.dart';
 
 Future<Map<String, dynamic>> nativeRecoveryHistory(
@@ -75,8 +76,19 @@ Future<({String token, String endpoint, String owner})> _recordingIdentity(
 
 Future<void> configureNativeAudio(IApiServerConfigure configuration,
     {http.Client? client, bool Function()? isSessionCurrent}) async {
+  ISessionRevision? tracked;
+  if (configuration is ISessionRevision) {
+    tracked = configuration as ISessionRevision;
+  }
+  final revision = tracked?.sessionRevision;
+  bool isCurrent() =>
+      (isSessionCurrent?.call() ?? true) &&
+      (tracked == null ||
+          (!tracked.sessionTransitionPending &&
+              tracked.sessionRevision == revision));
+  if (!isCurrent()) return;
   final identity = await _recordingIdentity(configuration, client: client);
-  if (isSessionCurrent != null && !isSessionCurrent()) return;
+  if (!isCurrent()) return;
   await PenhasNativeAudio().configure(
       endpoint: identity.endpoint,
       token: identity.token,
