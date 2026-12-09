@@ -142,7 +142,12 @@ class NativeAudioRecordServices extends AudioPermissionServices
       final recovered = await _native.getState();
       if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
           recovered['state'] == 'needs_user_action') {
-        _onEvent(recovered);
+        _progress.add(AudioActivity(_time, 0,
+            status: recovered['state'] == 'needs_user_action'
+                ? 'needs_user_action'
+                : 'recovery',
+            recoveryWarnings: List<String>.from(
+                recovered['recoveryWarnings'] as List? ?? const [])));
       }
       final (_, maximum) = await durations();
       final session = const Uuid().v4();
@@ -190,15 +195,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
     if (event['type'] != 'progress' && event['type'] != 'state') return;
     final active = _activeSession;
     final session = event['session'] as String?;
-    if (active == null) {
-      final warnings =
-          List<String>.from(event['recoveryWarnings'] as List? ?? const []);
-      if (warnings.isNotEmpty) {
-        _progress.add(AudioActivity(_time, 0,
-            status: 'recovery', recoveryWarnings: warnings));
-      }
-      return;
-    }
+    if (active == null) return;
     if (session == null || active.toLowerCase() != session.toLowerCase()) {
       return;
     }

@@ -580,8 +580,12 @@ void main() {
       await durationsRequested.future;
       final sink = await listening.future;
       for (final state in ['stopped', 'failed', 'recording']) {
-        sink.success(
-            {'type': 'state', 'state': state, 'session': 'previous-recording'});
+        sink.success({
+          'type': 'state',
+          'state': state,
+          'session': 'previous-recording',
+          'recoveryWarnings': ['previous-account-warning'],
+        });
       }
       await Future<void>.delayed(Duration.zero);
       expect(progress, isEmpty);
@@ -591,6 +595,37 @@ void main() {
     } finally {
       if (!releaseDurations.isCompleted) releaseDurations.complete((30, 900));
       await starting;
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
+  test('explicit needs-user-action state is visible without warning events',
+      () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    var reads = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'current-owner';
+      if (call.method == 'getState') {
+        return ++reads == 1
+            ? {'type': 'state', 'state': 'idle'}
+            : {
+                'type': 'state',
+                'state': 'needs_user_action',
+                'session': 'current-session',
+              };
+      }
+      if (call.method == 'start') return null;
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final statuses = <String>[];
+    final subscription =
+        recorder.onProgress.listen((activity) => statuses.add(activity.status));
+    try {
+      await recorder.start();
+      expect(statuses, contains('needs_user_action'));
+    } finally {
       await subscription.cancel();
       await recorder.dispose();
     }
