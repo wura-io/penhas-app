@@ -173,6 +173,32 @@ void main() {
       verifyNever(() => analytics.setProperties(model.analyticsProps));
     });
 
+    test('an obsolete server failure is a canceled state check', () async {
+      final response = Completer<Either<Failure, AppStateEntity>>();
+      when(() => appStateRepository.check()).thenAnswer((_) => response.future);
+      final configuration = AppConfiguration(storage: _MemoryStorage());
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('penhas/evidence');
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final useCase = AppStateUseCase(
+        appStateRepository: appStateRepository,
+        userProfileStore: profileStore,
+        appConfiguration: configuration,
+        appModulesServices: appModulesServices,
+        analytics: analytics,
+      );
+
+      final pending = useCase.check();
+      await untilCalled(() => appStateRepository.check());
+      await configuration.saveApiToken(token: '');
+      response.complete(left(ServerFailure()));
+
+      expect((await pending).fold((failure) => failure, (_) => null),
+          isA<SessionTransitionFailure>());
+    });
+
     test('a late update never persists modes modules or analytics', () async {
       final model = AppStateModel.fromJson(
           await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
@@ -384,7 +410,10 @@ class _MockAnalyticsWrapper extends Mock implements AnalyticsWrapper {}
 
 class _MockHive extends Mock implements HiveInterface {}
 
-class _MockBackgroundService extends Mock implements FlutterBackgroundService {}
+class _MockBackgroundService extends Mock implements FlutterBackgroundService {
+  @override
+  Future<bool> isRunning() async => false;
+}
 
 class _TestPaths extends Mock
     with MockPlatformInterfaceMixin

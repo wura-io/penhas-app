@@ -12,6 +12,7 @@ import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:penhas/app/core/analytics/analytics_wrapper.dart';
+import 'package:penhas/app/core/managers/background_task_manager.dart';
 import 'package:penhas/app/core/data/authorization_status.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
@@ -51,6 +52,7 @@ void main() {
       appConfiguration = AppConfiguration(
         storage: localStorage,
         hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
       );
     });
 
@@ -886,6 +888,109 @@ void main() {
           isTrue);
     });
 
+    test('logout waits for background tasks to quiesce before deleting Hive',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final background = _RunningBackgroundService();
+      final acknowledgments = StreamController<Map<String, dynamic>?>();
+      addTearDown(acknowledgments.close);
+      final stopped = Completer<Map<String, dynamic>>();
+      when(() => background.on('stopServiceAck'))
+          .thenAnswer((_) => acknowledgments.stream);
+      when(() => background.invoke('stopService', any())).thenAnswer((call) {
+        stopped.complete(
+          call.positionalArguments.length > 1
+              ? call.positionalArguments[1] as Map<String, dynamic>? ?? {}
+              : {},
+        );
+      });
+      when(() => localStorage.delete(apiTokenKey)).thenAnswer((_) async {});
+      when(() => localStorage.delete(offlineHashKey)).thenAnswer((_) async {});
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+        storage: localStorage,
+        hive: mockHive,
+        flutterBackgroundService: background,
+      );
+
+      final logout = configuration.logout();
+      final stopRequest =
+          await stopped.future.timeout(const Duration(seconds: 1));
+      try {
+        verifyNever(() => mockHive.deleteFromDisk());
+      } finally {
+        acknowledgments.add({'requestId': stopRequest['requestId']});
+        await logout;
+      }
+      verify(() => mockHive.deleteFromDisk()).called(1);
+    });
+
+    test('failed service quiescence keeps account data quarantined', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()..data[apiTokenKey] = 'old';
+      final background = _RunningBackgroundService();
+      when(() => background.on('stopServiceAck'))
+          .thenAnswer((_) => Stream.error(StateError('service unavailable')));
+      when(() => background.invoke('stopService', any())).thenAnswer((_) {});
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: background,
+      );
+
+      await expectLater(configuration.logout(), throwsStateError);
+      expect(storage.data[cleanupPendingKey], 'pending');
+      expect(await configuration.apiToken, isEmpty);
+      verifyNever(() => mockHive.deleteFromDisk());
+    });
+
+    test('a new login resumes scheduling only after publishing its token',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()..data[apiTokenKey] = 'old';
+      final tasks = MockBackgroundTaskManager();
+      when(() => tasks.quiesce()).thenAnswer((_) async {});
+      when(() => tasks.resume()).thenAnswer((_) {
+        expect(storage.data[apiTokenKey], 'current');
+        expect(storage.data[cleanupPendingKey], isNull);
+      });
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        backgroundTaskManager: tasks,
+        flutterBackgroundService: MockBackgroundService(),
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+
+      await configuration.logout();
+      verify(() => tasks.quiesce()).called(1);
+      await configuration.saveApiToken(token: 'current');
+      verify(() => tasks.resume()).called(1);
+    });
+
     test('successful logout is shared and a new login waits for cleanup',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
@@ -1345,7 +1450,18 @@ class MockHive extends Mock implements HiveInterface {}
 
 class MockAnalyticsWrapper extends Mock implements AnalyticsWrapper {}
 
-class MockBackgroundService extends Mock implements FlutterBackgroundService {}
+class MockBackgroundTaskManager extends Mock
+    implements IBackgroundTaskManager {}
+
+class MockBackgroundService extends Mock implements FlutterBackgroundService {
+  @override
+  Future<bool> isRunning() async => false;
+}
+
+class _RunningBackgroundService extends MockBackgroundService {
+  @override
+  Future<bool> isRunning() async => true;
+}
 
 class MockPathProviderPlatform extends Mock
     with MockPlatformInterfaceMixin

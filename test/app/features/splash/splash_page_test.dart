@@ -70,6 +70,31 @@ void main() {
               .pushReplacementNamed('/mainboard', arguments: {'page': 'feed'}));
         });
 
+        test('server failure returned after logout cannot open the mainboard',
+            () async {
+          var status = AuthorizationStatus.authenticated;
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => status);
+          when(() => AppModulesMock.appStateUseCase.check())
+              .thenAnswer((_) async {
+            status = AuthorizationStatus.anonymous;
+            return left(ServerFailure());
+          });
+          when(() =>
+                  AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+              .thenAnswer((_) async => null);
+          when(() => AppModulesMock.modularNavigator.pushReplacementNamed(any(),
+                  arguments: any(named: 'arguments')))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          verify(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication')).called(1);
+          verifyNever(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/mainboard', arguments: {'page': 'feed'}));
+        });
+
         test('local transition during check retries the current login',
             () async {
           var checks = 0;

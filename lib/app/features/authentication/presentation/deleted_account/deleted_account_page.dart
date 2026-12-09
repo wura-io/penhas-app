@@ -120,6 +120,11 @@ extension _MethodPrivate on _DeletedAccountPageState {
                   ),
                 ),
               ),
+              if (widget.controller.sessionSaveFailed)
+                TextButton(
+                  onPressed: widget.controller.signInAgain,
+                  child: const Text('Entrar novamente'),
+                ),
             ],
           ),
         ),

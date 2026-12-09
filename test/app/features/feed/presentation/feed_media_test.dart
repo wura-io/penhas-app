@@ -568,6 +568,33 @@ void main() {
     expect(client.closes, 0);
   });
 
+  testWidgets('a completed image releases its pending abort trigger',
+      (tester) async {
+    final client = _UncooperativeClient();
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    final request = client.request as http.AbortableRequest;
+    client.response.complete(http.StreamedResponse(
+        http.ByteStream.fromBytes(png), 200,
+        headers: {'content-type': 'image/png'}));
+    await tester.pumpAndSettle();
+
+    var released = false;
+    request.abortTrigger!.then((_) => released = true);
+    await tester.pump();
+    expect(released, isTrue);
+  });
+
   testWidgets('session invalidation cannot reenter request cancellation',
       (tester) async {
     final session = _SessionConfiguration();

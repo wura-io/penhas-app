@@ -722,21 +722,23 @@ class FeedUseCases {
   TweetEntity _mergeCachedMedia(TweetEntity incoming, TweetEntity cached) {
     final detail = _tweetReplyMap[incoming.parentId]
         ?.firstWhereOrNull((item) => item.id == incoming.id);
+    final source = incoming.mediaIsComplete || incoming.mediaUrls.isNotEmpty
+        ? incoming
+        : cached.mediaIsComplete || cached.mediaUrls.isNotEmpty
+            ? cached
+            : detail ?? incoming;
     return incoming.copyWith(
-      mediaUrls: incoming.mediaIsComplete
-          ? incoming.mediaUrls
-          : cached.mediaIsComplete || cached.mediaUrls.isNotEmpty
-              ? cached.mediaUrls
-              : incoming.mediaUrls.isNotEmpty
-                  ? incoming.mediaUrls
-                  : detail?.mediaUrls ?? const [],
+      mediaUrls: source.mediaUrls,
+      mediaIsComplete: source.mediaIsComplete,
       lastReply: incoming.lastReply.isEmpty
           ? incoming.totalReply == 0
               ? const []
               : cached.lastReply
           : incoming.lastReply.map((reply) {
               final previous = cached.lastReply
-                  .firstWhereOrNull((item) => item.id == reply.id);
+                      .firstWhereOrNull((item) => item.id == reply.id) ??
+                  _tweetReplyMap[incoming.id]
+                      ?.firstWhereOrNull((item) => item.id == reply.id);
               return previous == null
                   ? reply
                   : _mergeCachedMedia(reply, previous);
@@ -810,7 +812,7 @@ class FeedUseCases {
       return;
     }
 
-    final isUpdated = _tweetReplyMap.entries.fold<bool>(
+    var isUpdated = _tweetReplyMap.entries.fold<bool>(
       false,
       (previous, current) =>
           current.value.updateFirstWhere(
@@ -819,6 +821,16 @@ class FeedUseCases {
           ) ||
           previous,
     );
+    final replies = _tweetReplyMap[tweet.id];
+    if (tweet.parentId == null &&
+        tweet.totalReply == 0 &&
+        replies != null &&
+        replies.isNotEmpty &&
+        replies.first.id == tweet.id &&
+        replies.length > 1) {
+      replies.removeRange(1, replies.length);
+      isUpdated = true;
+    }
 
     if (isUpdated) _tweetDetailsStreamCtrl.add(_tweetReplyMap);
   }

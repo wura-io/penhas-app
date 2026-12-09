@@ -194,6 +194,7 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
     } finally {
       timeout.cancel();
       if (identical(_requests[url], active)) _requests.remove(url);
+      active.cancel();
       unawaited(active.canceled.close());
       if (borrowedClient == null) client.close();
     }

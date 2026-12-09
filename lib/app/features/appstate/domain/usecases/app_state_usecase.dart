@@ -33,6 +33,9 @@ class AppStateUseCase {
     if (_sessionTransitionPending) return left(SessionTransitionFailure());
     final revision = _sessionRevision;
     final currentState = await _appStateRepository.check();
+    if (_sessionTransitionPending || _sessionRevision != revision) {
+      return left(SessionTransitionFailure());
+    }
     return currentState.fold(
       (failure) => left(failure),
       (appState) => _processAppState(appState, revision),
@@ -45,6 +48,9 @@ class AppStateUseCase {
     if (_sessionTransitionPending) return left(SessionTransitionFailure());
     final revision = _sessionRevision;
     final currentState = await _appStateRepository.update(update);
+    if (_sessionTransitionPending || _sessionRevision != revision) {
+      return left(SessionTransitionFailure());
+    }
 
     return currentState.fold(
       (failure) => left(failure),

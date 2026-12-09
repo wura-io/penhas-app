@@ -11,6 +11,10 @@ abstract class IBackgroundTaskManager {
   void schedule(String taskName);
 
   void runPendingTasks();
+
+  Future<void> quiesce();
+
+  void resume();
 }
 
 /// Represents a task that can be executed in background.

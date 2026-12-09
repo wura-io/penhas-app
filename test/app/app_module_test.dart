@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -63,6 +64,11 @@ class _MemoryStorage implements ILocalStorage {
 class _Hive extends Mock implements HiveInterface {}
 
 class _Analytics extends Mock implements AnalyticsWrapper {}
+
+class _BackgroundService extends Mock implements FlutterBackgroundService {
+  @override
+  Future<bool> isRunning() async => false;
+}
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
@@ -253,8 +259,11 @@ void main() {
     addTearDown(cleanGlobals);
     initModule(AppModule(), replaceBinds: [
       Bind.lazySingleton<ILocalStorage>((_) => storage),
-      Bind.lazySingleton<IAppConfiguration>(
-          (i) => AppConfiguration(storage: i.get<ILocalStorage>(), hive: hive)),
+      Bind.lazySingleton<IAppConfiguration>((i) => AppConfiguration(
+            storage: i.get<ILocalStorage>(),
+            hive: hive,
+            flutterBackgroundService: _BackgroundService(),
+          )),
     ]);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(

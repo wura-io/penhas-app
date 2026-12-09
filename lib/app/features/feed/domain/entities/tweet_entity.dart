@@ -54,6 +54,7 @@ class TweetEntity extends TweetTiles {
         parentId,
         lastReply,
         mediaUrls,
+        mediaIsComplete,
         badges,
       ];
 
@@ -71,6 +72,7 @@ class TweetEntity extends TweetTiles {
     String? parentId,
     List<TweetEntity>? lastReply,
     List<String>? mediaUrls,
+    bool? mediaIsComplete,
     List<TweetBadgeEntity>? badges,
   }) {
     return TweetEntity(
@@ -87,7 +89,7 @@ class TweetEntity extends TweetTiles {
       parentId: parentId ?? this.parentId,
       lastReply: lastReply ?? this.lastReply,
       mediaUrls: mediaUrls ?? this.mediaUrls,
-      mediaIsComplete: mediaIsComplete,
+      mediaIsComplete: mediaIsComplete ?? this.mediaIsComplete,
       badges: badges ?? this.badges,
     );
   }

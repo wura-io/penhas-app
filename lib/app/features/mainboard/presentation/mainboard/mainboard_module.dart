@@ -626,13 +626,6 @@ class MainboardModule extends Module {
             apiProvider: i.get<IApiProvider>(),
           ),
         ),
-        Bind<FeedUseCases>(
-          (i) => FeedUseCases(
-            repository: i<ITweetRepository>(),
-            filterPreference: i<TweetFilterPreference>(),
-            configuration: i<IApiServerConfigure>(),
-          ),
-        ),
         Bind.factory<SecurityModeActionFeature>(
           (i) => SecurityModeActionFeature(
             modulesServices: i.get<IAppModulesServices>(),

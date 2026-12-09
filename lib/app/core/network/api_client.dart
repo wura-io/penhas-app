@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:http/http.dart';
 
 import '../../shared/logger/log.dart';
@@ -98,14 +101,20 @@ class ApiProvider implements IApiProvider {
       path: path,
       queryParameters: parameters,
     );
-    final header = await _setupHttpHeader(headers);
+    final header = await _headerForRevision(revision, headers: headers);
     _checkRevision(revision);
 
-    final response = await _httpClient.send(
-      Request(method, uriRequest)
-        ..body = body
-        ..headers.addAll(header),
-    );
+    late final StreamedResponse response;
+    try {
+      response = await _httpClient.send(
+        Request(method, uriRequest)
+          ..body = body
+          ..headers.addAll(header),
+      );
+    } catch (_) {
+      _checkRevision(revision);
+      rethrow;
+    }
 
     return await _parseForRevision(response, revision);
   }
@@ -213,7 +222,7 @@ class ApiProvider implements IApiProvider {
       path: path,
       queryParameters: {},
     );
-    final header = await _setupHttpHeader(headers);
+    final header = await _headerForRevision(revision, headers: headers);
     final request = MultipartRequest('POST', uriRequest);
     request
       ..headers.addAll(header)
@@ -221,7 +230,13 @@ class ApiProvider implements IApiProvider {
       ..files.add(file);
 
     _checkRevision(revision);
-    final response = await _httpClient.upload(request);
+    late final StreamedResponse response;
+    try {
+      response = await _httpClient.upload(request);
+    } catch (_) {
+      _checkRevision(revision);
+      rethrow;
+    }
     final parsed = await _parseForRevision(response, revision);
 
     return parsed.body;
@@ -241,10 +256,16 @@ class ApiProvider implements IApiProvider {
       queryParameters: fields,
     );
 
-    final header = await _setupHttpHeader(headers);
+    final header = await _headerForRevision(revision, headers: headers);
 
     _checkRevision(revision);
-    final response = await _httpClient.get(uriRequest, headers: header);
+    late final Response response;
+    try {
+      response = await _httpClient.get(uriRequest, headers: header);
+    } catch (_) {
+      _checkRevision(revision);
+      rethrow;
+    }
     final parsed = await _parseForRevision(response, revision);
     final bytes = parsed.bodyBytes;
     _checkRevision(revision);
@@ -270,12 +291,79 @@ extension _ApiProvider on ApiProvider {
       rethrow;
     }
     try {
-      final parsed = await _parseResponse(response);
+      final readable = response is StreamedResponse
+          ? await _readStreamedForRevision(response, revision)
+          : response;
+      final parsed = await _parseResponse(readable);
       _checkRevision(revision);
       return parsed;
     } catch (_) {
       _checkRevision(revision);
       rethrow;
+    }
+  }
+
+  Future<Response> _readStreamedForRevision(
+      StreamedResponse response, int? revision) async {
+    final bytes = BytesBuilder(copy: false);
+    final completed = Completer<Response>();
+    late final StreamSubscription<List<int>> subscription;
+    void abort(Object error, StackTrace stack) {
+      if (completed.isCompleted) return;
+      completed.completeError(error, stack);
+      unawaited(
+          subscription.cancel().catchError((Object error, StackTrace stack) {
+        logError(error, stack);
+      }));
+    }
+
+    void checkSession() {
+      try {
+        _checkRevision(revision);
+      } catch (error, stack) {
+        abort(error, stack);
+      }
+    }
+
+    subscription = response.stream.listen(
+      (chunk) {
+        checkSession();
+        if (!completed.isCompleted) bytes.add(chunk);
+      },
+      onError: abort,
+      onDone: () {
+        checkSession();
+        if (!completed.isCompleted) {
+          completed.complete(Response.bytes(
+            bytes.takeBytes(),
+            response.statusCode,
+            headers: response.headers,
+            request: response.request,
+            isRedirect: response.isRedirect,
+            persistentConnection: response.persistentConnection,
+            reasonPhrase: response.reasonPhrase,
+          ));
+        }
+      },
+    );
+    final configuration = _serverConfiguration;
+    if (configuration is Listenable) {
+      (configuration as Listenable).addListener(checkSession);
+    }
+    final timeout = Timer(const Duration(seconds: 30), () {
+      checkSession();
+      if (!completed.isCompleted) {
+        abort(TimeoutException('Response body timed out'), StackTrace.current);
+      }
+    });
+    try {
+      checkSession();
+      return await completed.future;
+    } finally {
+      timeout.cancel();
+      if (configuration is Listenable) {
+        (configuration as Listenable).removeListener(checkSession);
+      }
     }
   }
 
@@ -307,7 +395,10 @@ extension _ApiProvider on ApiProvider {
   }) async {
     final revision = _sessionRevision;
     _checkRevision(revision);
-    final header = await _setupHttpHeader(headers, contentType, expectedToken);
+    final header = await _headerForRevision(revision,
+        headers: headers,
+        contentType: contentType,
+        expectedToken: expectedToken);
     final uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: parameters,
@@ -329,6 +420,18 @@ extension _ApiProvider on ApiProvider {
       _checkRevision(revision);
       logError(e, stack);
       throw ApiProviderException(bodyContent: {'parserError': e.toString()});
+    }
+  }
+
+  Future<Map<String, String>> _headerForRevision(int? revision,
+      {Map<String, String> headers = const {},
+      ApiContentType? contentType,
+      String? expectedToken}) async {
+    try {
+      return await _setupHttpHeader(headers, contentType, expectedToken);
+    } catch (_) {
+      _checkRevision(revision);
+      rethrow;
     }
   }
 

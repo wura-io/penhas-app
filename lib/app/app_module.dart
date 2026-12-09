@@ -81,6 +81,7 @@ class AppModule extends Module {
           (i) => AppConfiguration(
             storage: i.get<ILocalStorage>(),
             analytics: i.get<AnalyticsWrapper>(),
+            backgroundTaskManager: i.get<IBackgroundTaskManager>(),
           ),
         ),
         Bind.factory<LocalStore<UserProfileEntity>>(

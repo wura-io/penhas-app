@@ -1,8 +1,8 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
-import 'dart:typed_data';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
@@ -49,6 +49,25 @@ class _RevisionConfiguration implements IApiServerConfigure, ISessionRevision {
   Future<String> get userAgent {
     agentStarted.complete();
     return agentReleased.future;
+  }
+}
+
+class _NotifyingRevisionConfiguration extends ChangeNotifier
+    implements IApiServerConfigure, ISessionRevision {
+  @override
+  int sessionRevision = 0;
+  @override
+  bool get sessionTransitionPending => false;
+  @override
+  Uri get baseUri => Uri.parse('https://api.example.com');
+  @override
+  Future<String?> get apiToken async => 'account';
+  @override
+  Future<String> get userAgent async => 'test';
+
+  void changeSession() {
+    sessionRevision++;
+    notifyListeners();
   }
 }
 
@@ -109,6 +128,69 @@ void main() {
       await expectLater(
           pending, throwsA(isA<ApiProviderSessionChangedError>()));
       verifyNever(() => apiClient.send(any()));
+    });
+
+    test('failed user agent after a session switch cannot expose cached data',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/tarefas');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased
+          .completeError(StateError('device unavailable'));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('direct request revalidates a failed header after session change',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.request(method: 'POST', path: '/me/tarefas/batch');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased
+          .completeError(StateError('agent unavailable'));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('direct upload and download revalidate failed transport', () async {
+      final configuration = _RevisionConfiguration();
+      configuration.agentReleased.complete('test');
+      when(() => apiClient.send(any())).thenAnswer((_) async {
+        configuration.sessionRevision++;
+        throw const SocketException('upload failed');
+      });
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      await expectLater(
+          sut.upload(
+              path: '/me/audios',
+              file: http.MultipartFile.fromBytes('file', const [])),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+      final downloadConfiguration = _RevisionConfiguration();
+      downloadConfiguration.agentReleased.complete('test');
+      when(() => apiClient.get(any(), headers: any(named: 'headers')))
+          .thenAnswer((_) async {
+        downloadConfiguration.sessionRevision++;
+        throw const SocketException('download failed');
+      });
+      final download = ApiProvider(
+          serverConfiguration: downloadConfiguration, apiClient: apiClient);
+      await expectLater(
+          download.download(path: '/me/audios/old', file: mockFile),
+          throwsA(isA<ApiProviderSessionChangedError>()));
     });
 
     test('a request started during a transition cannot send an empty token',
@@ -191,6 +273,37 @@ void main() {
       } finally {
         if (!canceled) await body.stream.listen((_) {}).cancel();
         await body.close();
+      }
+    });
+
+    test('partially streamed response is canceled as soon as session changes',
+        () async {
+      final configuration = _NotifyingRevisionConfiguration();
+      var canceled = false;
+      final reading = Completer<void>();
+      final body = StreamController<List<int>>(
+        onListen: reading.complete,
+        onCancel: () => canceled = true,
+      );
+      when(() => apiClient.send(any()))
+          .thenAnswer((_) async => http.StreamedResponse(body.stream, 200));
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/tarefas');
+      try {
+        await reading.future.timeout(const Duration(seconds: 1));
+        body.add(utf8.encode('old account'));
+        await Future<void>.delayed(Duration.zero);
+        configuration.changeSession();
+
+        await expectLater(
+                pending, throwsA(isA<ApiProviderSessionChangedError>()))
+            .timeout(const Duration(milliseconds: 300));
+        expect(canceled, isTrue);
+      } finally {
+        await body.close();
+        configuration.dispose();
       }
     });
 

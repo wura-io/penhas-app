@@ -14,6 +14,7 @@ import 'native_audio_record_services.dart';
 import '../../features/appstate/domain/entities/app_state_entity.dart';
 import '../../shared/logger/log.dart';
 import '../analytics/analytics_wrapper.dart';
+import 'background_task_manager.dart';
 import '../data/authorization_status.dart';
 import '../storage/i_local_storage.dart';
 import '../network/api_server_configure.dart';
@@ -57,11 +58,13 @@ class AppConfiguration extends ChangeNotifier
     FlutterBackgroundService? flutterBackgroundService,
     http.Client? nativeAudioClient,
     AnalyticsWrapper? analytics,
+    IBackgroundTaskManager? backgroundTaskManager,
   })  : penhasServer = Uri.parse(apiBaseUrl),
         _storage = storage,
         _hive = hive ?? Hive,
         _nativeAudioClient = nativeAudioClient,
         _analytics = analytics,
+        _backgroundTaskManager = backgroundTaskManager,
         _flutterBackgroundService =
             flutterBackgroundService ?? FlutterBackgroundService();
 
@@ -77,7 +80,9 @@ class AppConfiguration extends ChangeNotifier
   final FlutterBackgroundService _flutterBackgroundService;
   final http.Client? _nativeAudioClient;
   final AnalyticsWrapper? _analytics;
+  final IBackgroundTaskManager? _backgroundTaskManager;
   Future<void>? _logoutInFlight;
+  int _backgroundStopRequestId = 0;
   int _tokenRequestVersion = 0;
   int _sessionRevision = 0;
   @override
@@ -296,6 +301,7 @@ class AppConfiguration extends ChangeNotifier
       }
       Error.throwWithStackTrace(error, stack);
     }
+    if (token != null && token.isNotEmpty) _backgroundTaskManager?.resume();
     onPublished();
     return;
   }
@@ -358,6 +364,13 @@ class AppConfiguration extends ChangeNotifier
     }
 
     try {
+      await _stopBackgroundTasks();
+    } catch (error, stack) {
+      _cleanupFailure = error;
+      _cleanupStack = stack;
+      Error.throwWithStackTrace(error, stack);
+    }
+    try {
       await Future.wait([
         Future<void>.sync(() => _storage.delete(_offlineHash)),
         Future<void>.sync(() => _storage.delete(_userProfileKey)),
@@ -371,11 +384,6 @@ class AppConfiguration extends ChangeNotifier
           await _hive.deleteBoxFromDisk('escape_manual_tasks');
         }),
       ]);
-    } catch (error, stack) {
-      recordError(error, stack);
-    }
-    try {
-      _flutterBackgroundService.invoke('stopService');
     } catch (error, stack) {
       recordError(error, stack);
     }
@@ -398,6 +406,24 @@ class AppConfiguration extends ChangeNotifier
     }
     _cleanupFailure = null;
     _cleanupStack = null;
+  }
+
+  Future<void> _stopBackgroundTasks() async {
+    final manager = _backgroundTaskManager;
+    if (manager != null) {
+      await manager.quiesce().timeout(const Duration(seconds: 10));
+    }
+    if (!await _flutterBackgroundService.isRunning()) {
+      _flutterBackgroundService.invoke('stopService');
+      return;
+    }
+    final requestId = (++_backgroundStopRequestId).toString();
+    final stopped = _flutterBackgroundService
+        .on('stopServiceAck')
+        .firstWhere((event) => event?['requestId'] == requestId)
+        .timeout(const Duration(seconds: 10));
+    _flutterBackgroundService.invoke('stopService', {'requestId': requestId});
+    await stopped;
   }
 
   @override
