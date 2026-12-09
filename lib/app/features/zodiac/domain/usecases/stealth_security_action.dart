@@ -23,6 +23,8 @@ class StealthSecurityAction {
   StreamSubscription<AudioActivity>? _nativeStateSubscription;
   bool _recordingStarted = false;
   bool _nativeStartAttempted = false;
+  bool _nativeStartCompleted = false;
+  String? _nativeStatus;
   bool _disposing = false;
   Future<void>? _pendingStart;
   Future<void>? _pendingStop;
@@ -46,10 +48,23 @@ class StealthSecurityAction {
       if (stopping != null) await stopping;
       if (_disposing) return;
       if (_nativeStartAttempted && !_recordingStarted) {
-        await _audioServices.stop();
+        if (_nativeStartCompleted &&
+            (_nativeStatus == null ||
+                ['starting', 'resuming', 'paused', 'interrupted']
+                    .contains(_nativeStatus))) {
+          return;
+        }
+        try {
+          await _audioServices.stop();
+        } on RecordingSessionUnavailableError {
+          // A failed start never published a native session to finalize.
+        }
         _nativeStartAttempted = false;
+        _nativeStartCompleted = false;
       }
-      if (!_recordingStarted) await _beginRecording();
+      if (!_recordingStarted && !_nativeStartAttempted) {
+        await _beginRecording();
+      }
     })()
         .whenComplete(() {
       if (identical(_pendingStart, started)) _pendingStart = null;
@@ -64,8 +79,6 @@ class StealthSecurityAction {
     await _triggerGuardian(location);
     if (_disposing) return;
     await _startAudioRecord();
-    _recordingStarted = true;
-    _streamController?.add(true);
   }
 
   Future<void> stop() {
@@ -91,6 +104,8 @@ class StealthSecurityAction {
     await _audioServices.stop();
     _recordingStarted = false;
     _nativeStartAttempted = false;
+    _nativeStartCompleted = false;
+    _nativeStatus = 'stopped';
     _streamController?.add(false);
   }
 
@@ -143,11 +158,21 @@ class StealthSecurityAction {
 
   Future<void> _startAudioRecord() async {
     _nativeStateSubscription ??= _audioServices.onProgress.listen((activity) {
-      if (activity.status == 'failed') {
+      _nativeStatus = activity.status;
+      if (activity.status == 'failed' ||
+          activity.status == 'needs_user_action') {
         _recordingStarted = false;
         _nativeStartAttempted = false;
-      } else if (activity.status == 'stopped') {
+        _nativeStartCompleted = false;
+      } else if ([
+        'stopped',
+        'error',
+        'interrupted',
+        'paused',
+      ].contains(activity.status)) {
         _recordingStarted = false;
+      } else if (activity.status == 'recording') {
+        _recordingStarted = true;
       }
       if ([
         'stopped',
@@ -163,7 +188,10 @@ class StealthSecurityAction {
       }
     });
     _nativeStartAttempted = true;
-    return _audioServices.start();
+    _nativeStartCompleted = false;
+    _nativeStatus = null;
+    await _audioServices.start();
+    _nativeStartCompleted = true;
   }
 
   Future<bool> _hasLocationPermission() async {

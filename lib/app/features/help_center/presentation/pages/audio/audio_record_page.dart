@@ -136,20 +136,14 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     try {
       if (!mounted) return;
       if (_startFailed) {
-        await _starting;
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-          Modular.to.pop(false);
-        }
+        await _leaveAfterStartFailure();
         return;
       }
       await controller.stopAudioRecord();
     } catch (_) {
       if (!mounted) return;
       if (_startFailed) {
-        await _starting;
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-          Modular.to.pop(false);
-        }
+        await _leaveAfterStartFailure();
         return;
       }
       setState(() {
@@ -167,13 +161,31 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     }
   }
 
+  Future<void> _leaveAfterStartFailure() async {
+    await _starting;
+    if (!mounted) return;
+    if (ModalRoute.of(context)?.isCurrent == true) {
+      Modular.to.pop(false);
+    } else {
+      setState(() => _stopping = false);
+    }
+  }
+
   Future<void> _leaveWithoutConfirmation() async {
+    await _starting;
+    if (!mounted) return;
+    if (_startFailed) {
+      if (ModalRoute.of(context)?.isCurrent == true) Modular.to.pop(false);
+      return;
+    }
     try {
       await controller.dispose();
     } catch (_) {
       // Releasing a failed listener must not trap the user on this page.
     }
-    if (mounted) Modular.to.pop(false);
+    if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+      Modular.to.pop(false);
+    }
   }
 
   @override
@@ -211,7 +223,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
                       ? () => _changeRecording(controller.resumeAudioRecord)
                       : null,
                 ),
-                if (_stopFailed)
+                if (_stopFailed && !_startFailed)
                   TextButton(
                     onPressed: _leaveWithoutConfirmation,
                     child: const Text('Sair sem confirmar salvamento'),

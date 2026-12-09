@@ -76,6 +76,17 @@ void main() {
     messenger.setMockMethodCallHandler(events, null);
   });
 
+  test('stop without a session reports an absent capture, not stop failure',
+      () async {
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(
+          recorder.stop(), throwsA(isA<RecordingSessionUnavailableError>()));
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
   test(
       'failed duration lookup cancels listener without stopping another capture',
       () async {

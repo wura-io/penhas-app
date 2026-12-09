@@ -194,6 +194,51 @@ void main() {
     verify(() => navigator.pop(false)).called(1);
   });
 
+  testWidgets('failed start can exit after a route covered its cleanup',
+      (tester) async {
+    final starting = Completer<void>();
+    final stopping = Completer<void>();
+    final cleaning = Completer<void>();
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenAnswer((_) => starting.future);
+    when(() => controller.stopAudioRecord()).thenAnswer((_) => stopping.future);
+    when(() => controller.dispose()).thenAnswer((_) => cleaning.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigatorKey,
+        home: const Scaffold(body: Text('Previous route'))));
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => AudioRecordPage(controller: controller))));
+    await tester.pumpAndSettle();
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    starting.completeError(StateError('microphone denied'));
+    await tester.pump();
+    stopping.completeError(StateError('nothing saved'));
+    await tester.pump();
+
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Covering route')))));
+    await tester.pumpAndSettle();
+    cleaning.complete();
+    await tester.pumpAndSettle();
+    expect(find.text('Covering route'), findsOneWidget);
+    navigatorKey.currentState!.pop();
+    await tester.pumpAndSettle();
+
+    final popScope = find.byWidgetPredicate((widget) => widget is PopScope);
+    expect(tester.widget<PopScope>(popScope).canPop, isTrue);
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pumpAndSettle();
+    verify(() => navigator.pop(false)).called(1);
+  });
+
   testWidgets('recording failure notice cannot leak to another route',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();
@@ -284,6 +329,44 @@ void main() {
     await tester.pump();
     verify(() => navigator.pop(false)).called(1);
     expect(find.text('Salvo neste aparelho'), findsNothing);
+  });
+
+  testWidgets('exit after stop fails waits for a pending start cleanup',
+      (tester) async {
+    final starting = Completer<void>();
+    final stopping = Completer<void>();
+    final cleaning = Completer<void>();
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenAnswer((_) => starting.future);
+    when(() => controller.stopAudioRecord()).thenAnswer((_) => stopping.future);
+    when(() => controller.dispose()).thenAnswer((_) => cleaning.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    stopping.completeError(StateError('stop failed before start'));
+    await tester.pump();
+    expect(find.text('Sair sem confirmar salvamento'), findsOneWidget);
+
+    await tester.tap(find.text('Sair sem confirmar salvamento'));
+    await tester.pump();
+    verifyNever(() => controller.dispose());
+    verifyNever(() => navigator.pop(false));
+
+    starting.completeError(StateError('start failed'));
+    await tester.pump();
+    verify(() => controller.dispose()).called(1);
+    expect(find.text('Sair sem confirmar salvamento'), findsNothing);
+    cleaning.complete();
+    await tester.pumpAndSettle();
+    verify(() => navigator.pop(false)).called(1);
   });
 
   testWidgets('failed finalization can exit without claiming a saved audio',

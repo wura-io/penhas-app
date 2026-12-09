@@ -237,9 +237,16 @@ void main() {
         () async {
       _configureMock();
       final firstCapture = Completer<void>();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
       var starts = 0;
-      when(() => audioServices.start()).thenAnswer(
-          (_) => ++starts == 1 ? firstCapture.future : Future<void>.value());
+      when(() => audioServices.start()).thenAnswer((_) {
+        if (++starts == 1) return firstCapture.future;
+        nativeEvents.add(AudioActivity('00:00:00', 0, status: 'recording'));
+        return Future<void>.value();
+      });
       when(() => audioServices.stop()).thenAnswer((_) async {});
       final running = <bool>[];
       final subscription = stealthSecurityAction.isRunning.listen(running.add);
@@ -301,6 +308,13 @@ void main() {
     test('failed native stop keeps running state until a retry is confirmed',
         () async {
       _configureMock();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
+      when(() => audioServices.start()).thenAnswer((_) async {
+        nativeEvents.add(AudioActivity('00:00:00', 0, status: 'recording'));
+      });
       final states = <bool>[];
       final subscription = stealthSecurityAction.isRunning.listen(states.add);
       addTearDown(subscription.cancel);
@@ -322,6 +336,23 @@ void main() {
       expect(stops, 2);
     });
 
+    test('failed start before session can retry after microphone permission',
+        () async {
+      _configureMock();
+      var starts = 0;
+      when(() => audioServices.start()).thenAnswer((_) async {
+        if (++starts == 1) throw StateError('microphone permission denied');
+      });
+      when(() => audioServices.stop())
+          .thenThrow(RecordingSessionUnavailableError());
+
+      await expectLater(stealthSecurityAction.start(), throwsStateError);
+      await stealthSecurityAction.start();
+
+      expect(starts, 2);
+      verify(() => guardianRepository.alert(any())).called(2);
+    });
+
     test('native failed state releases a stopped microphone for a fresh start',
         () async {
       _configureMock();
@@ -339,6 +370,69 @@ void main() {
       await stealthSecurityAction.start();
 
       verify(() => audioServices.start()).called(2);
+    });
+
+    test('needs-user-action terminal state permits a new guarded capture',
+        () async {
+      _configureMock();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
+      final running = <bool>[];
+      final subscription = stealthSecurityAction.isRunning.listen(running.add);
+      addTearDown(subscription.cancel);
+      await stealthSecurityAction.start();
+      nativeEvents
+          .add(AudioActivity('00:00:01', 0, status: 'needs_user_action'));
+      await Future<void>.delayed(Duration.zero);
+      expect(running.last, isFalse);
+
+      await stealthSecurityAction.start();
+
+      verify(() => guardianRepository.alert(any())).called(2);
+      verify(() => audioServices.start()).called(2);
+    });
+
+    for (final terminal in ['paused', 'interrupted', 'stopped', 'failed']) {
+      test('start completion cannot overwrite a native $terminal state',
+          () async {
+        _configureMock();
+        final nativeEvents = StreamController<AudioActivity>.broadcast();
+        addTearDown(nativeEvents.close);
+        final nativeStart = Completer<void>();
+        when(() => audioServices.onProgress)
+            .thenAnswer((_) => nativeEvents.stream);
+        when(() => audioServices.start()).thenAnswer((_) => nativeStart.future);
+        final states = <bool>[];
+        final subscription = stealthSecurityAction.isRunning.listen(states.add);
+        addTearDown(subscription.cancel);
+
+        final starting = stealthSecurityAction.start();
+        await untilCalled(() => audioServices.start());
+        nativeEvents.add(AudioActivity('00:00:00', 0, status: terminal));
+        await Future<void>.delayed(Duration.zero);
+        nativeStart.complete();
+        await starting;
+        await Future<void>.delayed(Duration.zero);
+
+        expect(states.last, isFalse);
+      });
+    }
+
+    test('start without a native recording event never reports a live mic',
+        () async {
+      _configureMock();
+      final states = <bool>[];
+      final subscription = stealthSecurityAction.isRunning.listen(states.add);
+      addTearDown(subscription.cancel);
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+
+      await stealthSecurityAction.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(states, isEmpty);
+      await stealthSecurityAction.stop();
+      verify(() => audioServices.stop()).called(1);
     });
 
     test('automatic native stop is confirmed before another start', () async {
@@ -366,6 +460,13 @@ void main() {
     test('pending starts share an alert and pending stops share a native stop',
         () async {
       _configureMock();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
+      when(() => audioServices.start()).thenAnswer((_) async {
+        nativeEvents.add(AudioActivity('00:00:00', 0, status: 'recording'));
+      });
       final alert = Completer<void>();
       final nativeStop = Completer<void>();
       final states = <bool>[];

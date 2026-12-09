@@ -230,7 +230,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
     final expectedSession =
         pendingStart == null ? _activeSession : await pendingStart.future;
     if (expectedSession == null) {
-      throw StateError('Recording session is not available for finalization');
+      throw RecordingSessionUnavailableError();
     }
     final terminal = await _native.stopConfirmed(session: expectedSession);
     if (terminal['session'] != expectedSession ||

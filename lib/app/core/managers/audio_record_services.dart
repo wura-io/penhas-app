@@ -35,6 +35,11 @@ class AudioActivity {
   final List<String> recoveryWarnings;
 }
 
+class RecordingSessionUnavailableError extends StateError {
+  RecordingSessionUnavailableError()
+      : super('Recording session is not available for finalization');
+}
+
 abstract class IAudioRecordServices {
   Future<AudioPermissionState> requestPermission();
 
