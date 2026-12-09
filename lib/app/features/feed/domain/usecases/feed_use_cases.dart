@@ -146,7 +146,7 @@ class FeedUseCases {
 
   Future<Either<Failure, FeedCache>> like(TweetEntity tweet) async {
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: '');
-    return _processTweetFavorite(option, tweet);
+    return _processTweetFavorite(option);
   }
 
   Future<Either<Failure, FeedCache>> unlike(TweetEntity tweet) async {
@@ -155,19 +155,16 @@ class FeedUseCases {
       dislike: true,
       message: '',
     );
-    return _processTweetFavorite(option, tweet);
+    return _processTweetFavorite(option);
   }
 
   Future<Either<Failure, FeedCache>> _processTweetFavorite(
     TweetEngageRequestOption option,
-    TweetEntity original,
   ) async {
     final result = await _repository.like(option: option);
 
     return result.map((tweet) {
-      _replaceInCache(tweet.mediaIsComplete
-          ? tweet
-          : tweet.copyWith(mediaUrls: original.mediaUrls));
+      _replaceInCache(tweet);
       return FeedCache(tweets: _tweetCacheFetch);
     });
   }
@@ -326,6 +323,22 @@ class FeedUseCases {
     _updateInReplyMap(tweet);
   }
 
+  TweetEntity _mergeCachedMedia(TweetEntity incoming, TweetEntity cached) {
+    return incoming.copyWith(
+      mediaUrls:
+          incoming.mediaIsComplete ? incoming.mediaUrls : cached.mediaUrls,
+      lastReply: incoming.lastReply.isEmpty
+          ? cached.lastReply
+          : incoming.lastReply.map((reply) {
+              final previous = cached.lastReply
+                  .firstWhereOrNull((item) => item.id == reply.id);
+              return previous == null
+                  ? reply
+                  : _mergeCachedMedia(reply, previous);
+            }).toList(),
+    );
+  }
+
   void _removeFromCache(TweetEntity tweet) {
     _removeFromFeedCache(tweet);
     _removeFromLastReply(tweet);
@@ -337,11 +350,7 @@ class FeedUseCases {
 
     final isUpdated = _tweetCacheFetch.updateFirstWhere(
       (item) => item is TweetEntity && item.id == tweet.id,
-      (item) => tweet.copyWith(
-        lastReply: tweet.lastReply.isNotEmpty
-            ? tweet.lastReply
-            : (item as TweetEntity).lastReply,
-      ),
+      (item) => _mergeCachedMedia(tweet, item as TweetEntity),
     );
 
     if (isUpdated) _updateStream();
@@ -365,8 +374,9 @@ class FeedUseCases {
           item is TweetEntity &&
           item.lastReply.firstWhereOrNull((r) => r.id == tweet.id) != null,
       (item) => (item as TweetEntity).copyWith(
-        lastReply:
-            item.lastReply.map((e) => e.id == tweet.id ? tweet : e).toList(),
+        lastReply: item.lastReply
+            .map((e) => e.id == tweet.id ? _mergeCachedMedia(tweet, e) : e)
+            .toList(),
       ),
     );
 
@@ -400,7 +410,7 @@ class FeedUseCases {
       (previous, current) =>
           current.value.updateFirstWhere(
             (item) => item.id == tweet.id,
-            (item) => tweet,
+            (item) => _mergeCachedMedia(tweet, item),
           ) ||
           previous,
     );

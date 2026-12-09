@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
@@ -268,6 +269,58 @@ void main() {
       await expectLater(appConfiguration.logout(), throwsStateError);
       expect(changes, 1);
       verify(() => localStorage.delete(apiTokenKey)).called(1);
+    });
+
+    test('token deletion failure still attempts hash and Hive cleanup',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      when(() => localStorage.delete(apiTokenKey))
+          .thenThrow(StateError('token deletion failed'));
+      when(() => localStorage.delete(offlineHashKey)).thenAnswer((_) async {});
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      var changes = 0;
+      (appConfiguration as Listenable).addListener(() => changes++);
+
+      await expectLater(appConfiguration.logout(), throwsStateError);
+      verify(() => localStorage.delete(offlineHashKey)).called(1);
+      verify(() => mockHive.deleteFromDisk()).called(1);
+      expect(changes, 0);
+    });
+
+    test('new session waits until logout cleanup has settled', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final cleanup = Completer<void>();
+      when(() => localStorage.delete(apiTokenKey)).thenAnswer((_) async {});
+      when(() => localStorage.delete(offlineHashKey))
+          .thenAnswer((_) => cleanup.future);
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      when(() => localStorage.get(apiTokenKey)).thenAnswer((_) async => null);
+      when(() => localStorage.put(apiTokenKey, '')).thenAnswer((_) async {});
+
+      final logout = appConfiguration.logout();
+      await untilCalled(() => localStorage.delete(offlineHashKey));
+      final login = appConfiguration.saveApiToken(token: '');
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(() => localStorage.put(apiTokenKey, ''));
+
+      cleanup.completeError(StateError('cleanup failed'));
+      await expectLater(logout, throwsStateError);
+      await login;
+      verify(() => localStorage.put(apiTokenKey, '')).called(1);
     });
   });
 }

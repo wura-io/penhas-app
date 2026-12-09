@@ -69,6 +69,17 @@ class _ResponseClient extends http.BaseClient {
   }
 }
 
+class _UncooperativeClient extends http.BaseClient {
+  final response = Completer<http.StreamedResponse>();
+  http.BaseRequest? request;
+
+  @override
+  Future<http.StreamedResponse> send(http.BaseRequest request) {
+    this.request = request;
+    return response.future;
+  }
+}
+
 void main() {
   late _Configuration configuration;
   late List<http.Request> requests;
@@ -318,6 +329,40 @@ void main() {
     expect(requests, hasLength(1));
   });
 
+  testWidgets('a pending token retry survives another parent rebuild',
+      (tester) async {
+    final retry = Completer<String?>();
+    var reads = 0;
+    when(() => configuration.apiToken).thenAnswer((_) {
+      reads++;
+      if (reads == 1) return Future.error(StateError('temporary failure'));
+      if (reads == 2) return retry.future;
+      return Future.value('stale third read');
+    });
+    Widget page() => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+              mediaUrls: const [
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+              ],
+              configuration: configuration,
+              client: imageClient,
+            ),
+          ),
+        );
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    await tester.pumpWidget(page());
+    await tester.pump();
+    await tester.pumpWidget(page());
+    await tester.pump();
+    expect(reads, 2);
+    retry.complete('session-token');
+    await tester.pumpAndSettle();
+    expect(requests, hasLength(1));
+    expect(requests.single.headers['X-Api-Key'], 'session-token');
+  });
+
   testWidgets('changing from a borrowed client does not close that client',
       (tester) async {
     final borrowed = _DelayedClient();
@@ -410,6 +455,58 @@ void main() {
     expect(find.text('Imagem indisponível'), findsOneWidget);
   });
 
+  testWidgets('a noncooperative response body times out and is canceled',
+      (tester) async {
+    var canceled = false;
+    final body = StreamController<List<int>>(onCancel: () => canceled = true);
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 200));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    expect(canceled, isTrue);
+  });
+
+  testWidgets('a response arriving after timeout is discarded', (tester) async {
+    final client = _UncooperativeClient();
+    Widget page() => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+              mediaUrls: const [
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+              ],
+              configuration: configuration,
+              client: client,
+            ),
+          ),
+        );
+    await tester.pumpWidget(page());
+    await tester.pump();
+    expect(client.request, isNotNull);
+    await tester.pump(const Duration(seconds: 16));
+    await tester.pump();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+
+    var canceled = false;
+    final body = StreamController<List<int>>(onCancel: () => canceled = true);
+    addTearDown(() => unawaited(body.close()));
+    client.response.complete(http.StreamedResponse(body.stream, 200));
+    await tester.pumpAndSettle();
+    expect(canceled, isTrue);
+  });
+
   testWidgets('unmounting an image cancels its outstanding request',
       (tester) async {
     final client = _DelayedClient();
@@ -456,6 +553,29 @@ void main() {
     ));
     await tester.pumpAndSettle();
     expect(canceled, isTrue);
+  });
+
+  testWidgets('a failed response cancel does not escape the media fallback',
+      (tester) async {
+    final body = StreamController<List<int>>(
+      onCancel: () async => throw StateError('socket canceled with error'),
+    );
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 302));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: configuration,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('Imagem indisponível'), findsOneWidget);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets(

@@ -63,6 +63,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final HiveInterface _hive;
   final FlutterBackgroundService _flutterBackgroundService;
   final http.Client? _nativeAudioClient;
+  Future<void>? _logoutInFlight;
 
   @override
   Future<String> get apiToken =>
@@ -90,6 +91,14 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
 
   @override
   Future<void> saveApiToken({required String? token}) async {
+    final logout = _logoutInFlight;
+    if (logout != null) {
+      try {
+        await logout;
+      } catch (_) {
+        // Cleanup has still settled; the logout caller owns its error.
+      }
+    }
     if (token != await apiToken) {
       await PenhasNativeAudio().suspend();
       await _storage.delete(_offlineHash);
@@ -117,14 +126,45 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   }
 
   @override
-  Future<void> logout() async {
+  Future<void> logout() {
+    final inFlight = _logoutInFlight;
+    if (inFlight != null) return inFlight;
+    final operation = _performLogout();
+    _logoutInFlight = operation;
+    return operation.whenComplete(() {
+      if (identical(_logoutInFlight, operation)) _logoutInFlight = null;
+    });
+  }
+
+  Future<void> _performLogout() async {
     await PenhasNativeAudio().suspend();
-    await _storage.delete(_tokenKey);
-    notifyListeners();
-    await Future.wait([
-      _storage.delete(_offlineHash),
-      _hive.deleteFromDisk(),
-    ]);
+    Object? tokenError;
+    StackTrace? tokenStack;
+    try {
+      await _storage.delete(_tokenKey);
+      notifyListeners();
+    } catch (error, stack) {
+      tokenError = error;
+      tokenStack = stack;
+    }
+    Object? cleanupError;
+    StackTrace? cleanupStack;
+    try {
+      await Future.wait([
+        _storage.delete(_offlineHash),
+        _hive.deleteFromDisk(),
+      ]);
+    } catch (error, stack) {
+      cleanupError = error;
+      cleanupStack = stack;
+    }
+    if (tokenError != null) {
+      if (cleanupError != null) logError(cleanupError, cleanupStack!);
+      Error.throwWithStackTrace(tokenError, tokenStack!);
+    }
+    if (cleanupError != null) {
+      Error.throwWithStackTrace(cleanupError, cleanupStack!);
+    }
     _flutterBackgroundService.invoke('stopService');
 
     await _clearUserData();

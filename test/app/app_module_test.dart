@@ -1,7 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:hive_flutter/hive_flutter.dart';
+import 'package:mocktail/mocktail.dart';
 import 'package:modular_test/modular_test.dart';
 import 'package:penhas/app/app_module.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
@@ -17,6 +21,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 
 class _MemoryStorage implements ILocalStorage {
   final _data = <String, String>{};
+  Completer<void>? hashDeletion;
 
   @override
   Future<bool> hasKey(String key) async => _data.containsKey(key);
@@ -34,8 +39,15 @@ class _MemoryStorage implements ILocalStorage {
   }
 
   @override
-  Future<void> delete(String key) async => _data.remove(key);
+  Future<void> delete(String key) async {
+    if (key == 'br.com.penhas.offlineHash' && hashDeletion != null) {
+      await hashDeletion!.future;
+    }
+    _data.remove(key);
+  }
 }
+
+class _Hive extends Mock implements HiveInterface {}
 
 void main() {
   group(AppModule, () {
@@ -125,5 +137,41 @@ void main() {
 
     expect(changes, ['', null]);
     expect(await feed.apiToken, '');
+  });
+
+  test('production feed invalidates on logout before cleanup finishes',
+      () async {
+    final storage = _MemoryStorage()
+      .._data['br.com.penhas.tokenServer'] = 'previous-session'
+      ..hashDeletion = Completer<void>();
+    final hive = _Hive();
+    when(() => hive.deleteFromDisk()).thenAnswer((_) async {});
+    cleanGlobals();
+    addTearDown(cleanGlobals);
+    initModule(AppModule(), replaceBinds: [
+      Bind.lazySingleton<ILocalStorage>((_) => storage),
+      Bind.lazySingleton<IAppConfiguration>(
+          (i) => AppConfiguration(storage: i.get<ILocalStorage>(), hive: hive)),
+    ]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('penhas/evidence'), (_) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), null);
+    });
+    final auth = Modular.get<IAppConfiguration>();
+    final feed = Modular.get<IApiServerConfigure>();
+    expect(await feed.apiToken, 'previous-session');
+    final notified = Completer<void>();
+    (feed as Listenable).addListener(() => notified.complete());
+
+    final logout = auth.logout();
+    await notified.future.timeout(const Duration(seconds: 2));
+    expect(await feed.apiToken, '');
+    expect(storage.hashDeletion!.isCompleted, isFalse);
+    storage.hashDeletion!.completeError(StateError('later cleanup failed'));
+    await expectLater(logout, throwsStateError);
   });
 }

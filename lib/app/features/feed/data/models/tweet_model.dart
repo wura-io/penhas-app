@@ -21,6 +21,12 @@ class TweetModel extends TweetEntity {
 
   factory TweetModel.fromJson(Map<String, dynamic> jsonData) {
     final media = jsonData['media'];
+    final mediaUrls = (media is List ? media : const [])
+        .whereType<Map<String, dynamic>>()
+        .map((entry) => entry['sd'])
+        .whereType<String>()
+        .where((url) => url.isNotEmpty)
+        .toList(growable: false);
     final meta = jsonData['meta'] as Map<String, dynamic>;
     final tweetMeta = TweetMeta(
       liked: meta['liked'] == 1,
@@ -51,13 +57,8 @@ class TweetModel extends TweetEntity {
       meta: tweetMeta,
       parentId: meta['parent_id'],
       lastReply: lastReply,
-      mediaUrls: (media is List ? media : const [])
-          .whereType<Map<String, dynamic>>()
-          .map((entry) => entry['sd'])
-          .whereType<String>()
-          .where((url) => url.isNotEmpty)
-          .toList(growable: false),
-      mediaIsComplete: media is List,
+      mediaUrls: mediaUrls,
+      mediaIsComplete: media is List && media.length == mediaUrls.length,
       badges: badges,
     );
   }

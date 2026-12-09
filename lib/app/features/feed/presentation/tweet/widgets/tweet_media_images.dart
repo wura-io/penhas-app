@@ -84,6 +84,49 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
     super.dispose();
   }
 
+  void _discard(http.StreamedResponse response) {
+    try {
+      final cancellation = response.stream.listen((_) {}).cancel();
+      unawaited(cancellation.catchError((Object _) {}));
+    } catch (_) {
+      // A response is already unusable; keep the media fallback visible.
+    }
+  }
+
+  Future<Uint8List?> _readBody(
+      http.StreamedResponse response, Completer<void> abort) {
+    final result = Completer<Uint8List?>();
+    final bytes = BytesBuilder(copy: false);
+    late StreamSubscription<List<int>> subscription;
+    subscription = response.stream.listen(
+      (chunk) {
+        if (abort.isCompleted || bytes.length + chunk.length > _maxImageBytes) {
+          if (!abort.isCompleted) abort.complete();
+        } else {
+          bytes.add(chunk);
+        }
+      },
+      onDone: () {
+        if (!result.isCompleted) {
+          result.complete(abort.isCompleted ? null : bytes.takeBytes());
+        }
+      },
+      onError: (Object _, StackTrace __) {
+        if (!result.isCompleted) result.complete(null);
+      },
+      cancelOnError: true,
+    );
+    unawaited(abort.future.then((_) async {
+      if (!result.isCompleted) result.complete(null);
+      try {
+        await subscription.cancel();
+      } catch (_) {
+        // The response is no longer needed, even if its client cannot cancel.
+      }
+    }));
+    return result.future;
+  }
+
   Future<Uint8List?> _load(String url, String token) async {
     final borrowedClient = widget.client;
     final client = borrowedClient ?? http.Client();
@@ -92,28 +135,34 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
     final timeout = Timer(_imageTimeout, () {
       if (!abort.isCompleted) abort.complete();
     });
+    Future<http.StreamedResponse>? pending;
+    var receivedResponse = false;
     try {
       final request = http.AbortableRequest('GET', Uri.parse(url),
           abortTrigger: abort.future)
         ..followRedirects = false
         ..headers['X-Api-Key'] = token;
-      final response = await client.send(request).timeout(_imageTimeout);
-      if (response.statusCode != 200 ||
+      pending = client.send(request);
+      final response = await Future.any<http.StreamedResponse>([
+        pending,
+        abort.future.then((_) => throw TimeoutException('Image canceled')),
+      ]);
+      receivedResponse = true;
+      if (abort.isCompleted ||
+          response.statusCode != 200 ||
           (response.contentLength != null &&
               response.contentLength! > _maxImageBytes)) {
-        unawaited(response.stream.listen((_) {}).cancel());
+        _discard(response);
         return null;
       }
-      final bytes = BytesBuilder(copy: false);
-      await for (final chunk in response.stream) {
-        if (abort.isCompleted || bytes.length + chunk.length > _maxImageBytes) {
-          if (!abort.isCompleted) abort.complete();
-          return null;
-        }
-        bytes.add(chunk);
-      }
-      return abort.isCompleted ? null : bytes.takeBytes();
+      return await _readBody(response, abort);
     } catch (_) {
+      if (!receivedResponse && pending != null) {
+        unawaited(pending.then<void>(
+          _discard,
+          onError: (Object _, StackTrace __) {},
+        ));
+      }
       return null;
     } finally {
       timeout.cancel();
@@ -161,7 +210,10 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
     return FutureBuilder<String?>(
       future: _token ??= configuration.apiToken,
       builder: (context, snapshot) {
-        if (snapshot.hasError) _token = null;
+        if (snapshot.connectionState == ConnectionState.done &&
+            snapshot.hasError) {
+          _token = null;
+        }
         final token = snapshot.connectionState == ConnectionState.done
             ? snapshot.data
             : null;
