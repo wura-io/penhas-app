@@ -160,6 +160,40 @@ void main() {
     expect(tester.widget<PopScope>(pop).canPop, isTrue);
   });
 
+  testWidgets('second system back cannot pop a failed start during stop',
+      (tester) async {
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    final cleaning = Completer<void>();
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('microphone unavailable'));
+    when(() => controller.dispose()).thenAnswer((_) => cleaning.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    final navigatorKey = GlobalKey<NavigatorState>();
+    await tester.pumpWidget(MaterialApp(
+        navigatorKey: navigatorKey,
+        home: const Scaffold(body: Text('Previous route'))));
+    unawaited(navigatorKey.currentState!.push(MaterialPageRoute<void>(
+        builder: (_) => AudioRecordPage(controller: controller))));
+    await tester.pumpAndSettle();
+
+    await tester.binding.handlePopRoute();
+    await tester.pump();
+    expect(find.byType(AudioRecordPage), findsOneWidget);
+    cleaning.complete();
+    await tester.pumpAndSettle();
+    final popScope = find.byWidgetPredicate((widget) => widget is PopScope);
+    expect(tester.widget<PopScope>(popScope).canPop, isFalse);
+    await tester.binding.handlePopRoute();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(AudioRecordPage), findsOneWidget);
+    verify(() => navigator.pop(false)).called(1);
+  });
+
   testWidgets('recording failure notice cannot leak to another route',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();

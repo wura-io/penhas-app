@@ -137,7 +137,9 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       if (!mounted) return;
       if (_startFailed) {
         await _starting;
-        Modular.to.pop(false);
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Modular.to.pop(false);
+        }
         return;
       }
       await controller.stopAudioRecord();
@@ -145,7 +147,9 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       if (!mounted) return;
       if (_startFailed) {
         await _starting;
-        Modular.to.pop(false);
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          Modular.to.pop(false);
+        }
         return;
       }
       setState(() {
@@ -175,7 +179,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   @override
   Widget build(BuildContext context) {
     return PopScope(
-      canPop: _startFailed && _startCleanupDone,
+      canPop: _startFailed && _startCleanupDone && !_stopping,
       onPopInvokedWithResult: (didPop, result) async {
         if (!didPop) await _stop();
       },
