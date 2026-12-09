@@ -212,12 +212,6 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     }
     if (!audio.canPlay) return;
     if (_loadingReplacement) {
-      final sameSource = playingAudioState.maybeWhen(
-            playing: (current) => current.id == audio.id,
-            orElse: () => false,
-          ) ||
-          _pausedAudio?.id == audio.id;
-      if (!sameSource) return;
       ++_playbackRequest;
       _loadingReplacement = false;
       _playbackBusy = false;

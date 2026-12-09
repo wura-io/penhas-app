@@ -196,6 +196,40 @@ void main() {
     });
 
     group('listen', () {
+      test('selecting a different recording replaces a pending download',
+          () async {
+        await sut.loadPage();
+        final first =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        final second = AudioEntity(
+          id: 'new-recording',
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: true,
+          isRequested: false,
+          isRequestGranted: false,
+        );
+        final pending = Completer<Either<Failure, AudioEntity>>();
+        when(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished'))).thenAnswer((invocation) {
+          final selected = invocation.positionalArguments.first as AudioEntity;
+          return selected.id == first.audio.id
+              ? pending.future
+              : Future.value(right(selected));
+        });
+
+        first.onPlayAudio(first.audio);
+        await Future<void>.delayed(Duration.zero);
+        first.onPlayAudio(second);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audioPlayServices.start(second,
+            onFinished: any(named: 'onFinished'))).called(1);
+        expect(sut.playingAudioState, AudioPlaying.playing(second));
+        pending.complete(right(first.audio));
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, AudioPlaying.playing(second));
+      });
+
       test('same tile pauses and resumes, completion resets it', () async {
         await sut.loadPage();
         final playable = loadedTiles(sut.currentState)
