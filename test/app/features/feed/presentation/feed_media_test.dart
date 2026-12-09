@@ -482,6 +482,7 @@ void main() {
   testWidgets('body error and failed cancellation show the fallback',
       (tester) async {
     var canceled = false;
+    var aborted = false;
     final body = StreamController<List<int>>(onCancel: () async {
       canceled = true;
       throw StateError('cancel failed');
@@ -500,11 +501,15 @@ void main() {
       ),
     ));
     await tester.pump();
+    (client.request as http.AbortableRequest)
+        .abortTrigger!
+        .then((_) => aborted = true);
     body.add(png.sublist(0, 5));
     body.addError(StateError('socket stopped'));
     await tester.pumpAndSettle();
     expect(find.text('Imagem indisponível'), findsOneWidget);
     expect(canceled, isTrue);
+    expect(aborted, isTrue);
     expect(tester.takeException(), isNull);
   });
 
@@ -561,6 +566,38 @@ void main() {
     await tester.pump();
     expect(aborted, isTrue);
     expect(client.closes, 0);
+  });
+
+  testWidgets('session invalidation cannot reenter request cancellation',
+      (tester) async {
+    final session = _SessionConfiguration();
+    addTearDown(session.dispose);
+    var cancellations = 0;
+    final body = StreamController<List<int>>(onCancel: () {
+      cancellations++;
+      session.changeToken('nested-session');
+    });
+    addTearDown(() => unawaited(body.close()));
+    final client = _ResponseClient(http.StreamedResponse(body.stream, 200));
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: TweetMediaImages(
+          mediaUrls: const [
+            'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          ],
+          configuration: session,
+          client: client,
+        ),
+      ),
+    ));
+    await tester.pump();
+    expect(client.request, isNotNull);
+
+    session.changeToken('replacement-session');
+    await tester.pump();
+
+    expect(cancellations, 1);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('a redirect releases the unused response stream', (tester) async {

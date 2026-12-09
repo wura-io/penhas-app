@@ -9,7 +9,7 @@ import '../../../domain/entities/tweet_media_url.dart';
 
 class _ImageRequest {
   final abort = Completer<void>();
-  final canceled = StreamController<void>.broadcast(sync: true);
+  final canceled = StreamController<void>.broadcast();
 
   bool get isCanceled => abort.isCompleted;
 
@@ -143,6 +143,7 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
       },
       onError: (Object _, StackTrace __) {
         if (!result.isCompleted) result.complete(null);
+        request.cancel();
         cancelBody();
       },
     );
