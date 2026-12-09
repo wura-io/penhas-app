@@ -22,13 +22,20 @@ class StealthSecurityAction {
   StreamController<bool>? _streamController = StreamController.broadcast();
   StreamSubscription<AudioActivity>? _nativeStateSubscription;
   bool _recordingStarted = false;
+  Future<void>? _pendingStart;
+  Future<void>? _pendingStop;
 
   Stream<bool> get isRunning => _streamController!.stream;
 
-  Future<void> start() async {
+  Future<void> start() {
     _streamController ??= StreamController.broadcast();
+    return _pendingStart ??= _beginRecording().whenComplete(() {
+      _pendingStart = null;
+    });
+  }
 
-    return await _getCurrentLocation()
+  Future<void> _beginRecording() async {
+    await _getCurrentLocation()
         .then((location) => _triggerGuardian(location))
         .then((_) => _startAudioRecord())
         .then((_) {
@@ -37,11 +44,22 @@ class StealthSecurityAction {
     });
   }
 
-  Future<void> stop() async {
+  Future<void> stop() => _pendingStop ??=
+      _finishRecording().whenComplete(() => _pendingStop = null);
+
+  Future<void> _finishRecording() async {
+    try {
+      await _pendingStart;
+    } catch (_) {
+      return;
+    }
     if (!_recordingStarted) return;
-    _recordingStarted = false;
-    await _audioServices.stop();
-    _streamController?.add(false);
+    try {
+      await _audioServices.stop();
+    } finally {
+      _recordingStarted = false;
+      _streamController?.add(false);
+    }
   }
 
   Future<void> dispose() async {

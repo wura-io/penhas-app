@@ -136,6 +136,14 @@ class EvidenceStore(val root: File, private val beforeWrite: (String) -> Unit = 
             if (json.has("checkpointMonotonicNs") && !json.isNull("checkpointMonotonicNs")) json.getLong("checkpointMonotonicNs") else null)
     }
 
+    fun confirmedStopped(id: String, owner: String): SessionState = synchronized(lock) {
+        val value = session(id, owner)
+        check(value.state == "stopped" && !transitionFile(id).exists()) {
+            "Recording finalization was not confirmed"
+        }
+        value
+    }
+
     fun sessions(owner: String): List<SessionState> = synchronized(lock) {
         allSessions().filter { it.owner == owner }.sortedWith(compareBy({ it.startedAt }, { it.id }))
     }

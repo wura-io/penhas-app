@@ -76,6 +76,8 @@ void main() {
         case 'start':
           recordedSession = args!['session'] as String;
           owners.add(persisted!['owner'] as String);
+        case 'stop':
+          return {'state': 'stopped', 'session': recordedSession};
       }
       return null;
     });

@@ -63,7 +63,15 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     _streamSubscription = controller.audioActivity.listen((event) {
       if (!mounted) return;
       setState(() {
-        _audioActivity = event;
+        final warnings = event.recoveryWarnings.isEmpty
+            ? _audioActivity?.recoveryWarnings ?? const <String>[]
+            : event.recoveryWarnings;
+        _audioActivity = AudioActivity(event.time, event.decibels,
+            status: _stopping && event.status == 'stopped'
+                ? 'finalizing'
+                : event.status,
+            recoveryWarnings: warnings,
+            gaps: event.gaps);
       });
     }, onError: (_) {
       if (!mounted) return;
@@ -98,7 +106,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   }
 
   Future<void> _stop() async {
-    if (_stopping) return;
+    if (_stopping || _stopFailed) return;
     setState(() => _stopping = true);
     try {
       await _starting;
@@ -113,10 +121,14 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       setState(() {
         _stopping = false;
         _stopFailed = true;
+        _audioActivity = AudioActivity(_audioActivity?.time ?? '', 0,
+            status: 'failed',
+            recoveryWarnings:
+                _audioActivity?.recoveryWarnings ?? const <String>[]);
       });
       showSnackBar(
         scaffoldKey: _scaffoldKey,
-        message: 'Não foi possível salvar o áudio. Tente novamente.',
+        message: 'Não foi possível confirmar o salvamento.',
       );
     }
   }

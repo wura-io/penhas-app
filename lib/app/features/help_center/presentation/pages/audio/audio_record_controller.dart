@@ -43,15 +43,19 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
     if (!_started) throw StateError('Gravação não iniciada');
     await _audioServices.stop();
     _started = false;
+    unawaited(_releaseService());
+    Modular.to.pushReplacementNamed(
+      '/mainboard/helpcenter/audios',
+      arguments: true,
+    );
+  }
+
+  Future<void> _releaseService() async {
     try {
       await _audioServices.dispose();
     } catch (error, stack) {
       logError(error, stack);
     }
-    Modular.to.pushReplacementNamed(
-      '/mainboard/helpcenter/audios',
-      arguments: true,
-    );
   }
 
   Stream<AudioActivity> get audioActivity => _audioServices.onProgress;

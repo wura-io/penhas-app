@@ -113,19 +113,22 @@ void main() {
       messenger.setMockMethodCallHandler(methods, (call) async {
         if (call.method == 'configuredOwner') return 'owner';
         if (call.method == 'getState') {
-          if (++stateReads <= 2) return {'state': 'idle'};
-          return {
-            'state': outcome == 'failed' ? 'failed' : 'stopped',
-            'session':
-                outcome == 'different-session' ? 'previous' : startedSession,
-          };
+          stateReads++;
+          return {'state': 'idle'};
         }
         if (call.method == 'start') {
           startedSession =
               (call.arguments as Map<Object?, Object?>)['session'] as String;
           return null;
         }
-        if (call.method == 'stop') return null;
+        if (call.method == 'stop') {
+          expect((call.arguments as Map)['session'], startedSession);
+          return {
+            'state': outcome == 'failed' ? 'failed' : 'stopped',
+            'session':
+                outcome == 'different-session' ? 'previous' : startedSession,
+          };
+        }
         throw StateError('Unexpected call: ${call.method}');
       });
       final recorder = _GrantedRecorder();
@@ -137,7 +140,7 @@ void main() {
         } else {
           await expectLater(recorder.stop(), throwsStateError);
         }
-        expect(stateReads, 3);
+        expect(stateReads, 2);
       } finally {
         await recorder.dispose();
       }
@@ -174,6 +177,38 @@ void main() {
       await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
       await expectLater(recorder.stop(), throwsStateError);
       expect(stops, 1);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('stop confirms its own session without reading account latest state',
+      () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var reads = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        reads++;
+        return {'state': 'idle'};
+      }
+      if (call.method == 'start') {
+        session =
+            (call.arguments as Map<Object?, Object?>)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      await recorder.stop();
+      expect(reads, 2);
     } finally {
       await recorder.dispose();
     }

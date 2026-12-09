@@ -13,7 +13,35 @@ class _Controller extends Mock implements AudioRecordController {}
 class _Navigator extends Mock implements IModularNavigator {}
 
 void main() {
-  testWidgets('repeated stop taps wait for completion and failure allows retry',
+  testWidgets('terminal event cannot claim a save after confirmation fails',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final confirmation = Completer<void>();
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenAnswer((_) => confirmation.future);
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    updates.add(AudioActivity('00:05:50', 0, status: 'recording'));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    updates.add(AudioActivity('00:05:50', 0, status: 'stopped'));
+    await tester.pump();
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    expect(find.text('Confirmando salvamento'), findsOneWidget);
+    confirmation.completeError(StateError('confirmation unavailable'));
+    await tester.pump();
+
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    expect(find.text('Sair sem confirmar salvamento'), findsOneWidget);
+  });
+
+  testWidgets('repeated stop taps wait for completion; failure blocks retry',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();
     final controller = _Controller();
@@ -38,14 +66,14 @@ void main() {
     verify(() => controller.stopAudioRecord()).called(1);
     stopped.completeError(StateError('disk unavailable'));
     await tester.pump();
-    expect(find.text('Não foi possível salvar o áudio. Tente novamente.'),
-        findsOneWidget);
+    expect(
+        find.text('Não foi possível confirmar o salvamento.'), findsOneWidget);
     expect(
         find.text('Áudio gravado e salvo em Minhas gravações'), findsNothing);
 
     await tester.tap(find.bySemanticsIdentifier('audio-stop'));
     await tester.pump();
-    verify(() => controller.stopAudioRecord()).called(1);
+    verifyNever(() => controller.stopAudioRecord());
     await updates.close();
   });
 

@@ -81,6 +81,25 @@ void main() {
         arguments: true)).called(1);
   });
 
+  test('confirmed stop navigates while listener disposal remains pending',
+      () async {
+    final cleaning = Completer<void>();
+    when(() => service.dispose()).thenAnswer((_) => cleaning.future);
+    await controller.startAudioRecord();
+
+    final saved = controller.stopAudioRecord();
+    try {
+      await expectLater(
+          saved.timeout(const Duration(milliseconds: 200)), completes);
+      verify(() => navigator.pushReplacementNamed(
+          '/mainboard/helpcenter/audios',
+          arguments: true)).called(1);
+    } finally {
+      cleaning.complete();
+      await saved;
+    }
+  });
+
   test('failed start cannot be confirmed as saved', () async {
     when(() => service.start()).thenThrow(StateError('permission denied'));
     await expectLater(controller.startAudioRecord(), throwsStateError);

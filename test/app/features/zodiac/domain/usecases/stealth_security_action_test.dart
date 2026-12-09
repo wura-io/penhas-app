@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -125,6 +127,67 @@ void main() {
       await stealthSecurityAction.start();
 
       await stealthSecurityAction.dispose();
+      verify(() => audioServices.stop()).called(1);
+      verify(() => audioServices.dispose()).called(1);
+    });
+
+    test('stop requested during start waits and finalizes that capture',
+        () async {
+      _configureMock();
+      final pendingStart = Completer<void>();
+      when(() => audioServices.start()).thenAnswer((_) => pendingStart.future);
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+
+      final starting = stealthSecurityAction.start();
+      await untilCalled(() => audioServices.start());
+      final stopping = stealthSecurityAction.stop();
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(() => audioServices.stop());
+      pendingStart.complete();
+      await starting;
+      await stopping;
+
+      verify(() => audioServices.stop()).called(1);
+    });
+
+    test('dispose waits for a stop already in progress without retrying it',
+        () async {
+      _configureMock();
+      final pendingStop = Completer<void>();
+      when(() => audioServices.stop()).thenAnswer((_) => pendingStop.future);
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+      await stealthSecurityAction.start();
+
+      final stopping = stealthSecurityAction.stop();
+      await untilCalled(() => audioServices.stop());
+      final disposing = stealthSecurityAction.dispose();
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(() => audioServices.dispose());
+      pendingStop.complete();
+      await stopping;
+      await disposing;
+
+      verify(() => audioServices.stop()).called(1);
+      verify(() => audioServices.dispose()).called(1);
+    });
+
+    test('dispose waits for a pending start before releasing the service',
+        () async {
+      _configureMock();
+      final pendingStart = Completer<void>();
+      when(() => audioServices.start()).thenAnswer((_) => pendingStart.future);
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+
+      final starting = stealthSecurityAction.start();
+      await untilCalled(() => audioServices.start());
+      final disposing = stealthSecurityAction.dispose();
+      await Future<void>.delayed(Duration.zero);
+      verifyNever(() => audioServices.dispose());
+      pendingStart.complete();
+      await starting;
+      await disposing;
+
       verify(() => audioServices.stop()).called(1);
       verify(() => audioServices.dispose()).called(1);
     });
