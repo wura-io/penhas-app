@@ -134,5 +134,33 @@ void main() {
 
       expect((await sut.requestAccess(audio)).isLeft(), isTrue);
     });
+
+    for (final success in ['\"0\"', '0', 'false']) {
+      test('request refusal $success retains the server explanation', () async {
+        when(() => apiProvider.post(
+                  path: any(named: 'path'),
+                  headers: any(named: 'headers'),
+                  parameters: any(named: 'parameters'),
+                ))
+            .thenAnswer((_) async =>
+                '{\"success\":$success,\"message\":\"Solicite por chat\"}');
+        const audio = AudioEntity(
+          id: '123',
+          audioDuration: '1s',
+          createdAt: null,
+          canPlay: false,
+          isRequested: false,
+          isRequestGranted: false,
+        );
+
+        final response = await sut.requestAccess(audio);
+        expect(
+            response.fold(
+                (failure) =>
+                    (failure as ServerSideFormFieldValidationFailure).message,
+                (_) => null),
+            'Solicite por chat');
+      });
+    }
   });
 }
