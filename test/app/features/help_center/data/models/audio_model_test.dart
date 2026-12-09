@@ -89,6 +89,20 @@ void main() {
           DateTime.parse('2020-08-15T17:20:00-03:00').toLocal());
     });
 
+    for (final (input, expected) in [
+      ('2020-08-15 17:20:00 -03:00', '2020-08-15T17:20:00-03:00'),
+      ('2020-08-15T17Z', '2020-08-15T17:00:00Z'),
+    ]) {
+      test('accepts valid legacy timestamp $input', () async {
+        final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+        final data = (json['rows'] as List<dynamic>).first['data'];
+        data['capture_started_at'] = input;
+
+        final audio = AudioModel.fromJson(json).audioList.first;
+        expect(audio.createdAt, DateTime.parse(expected).toLocal());
+      });
+    }
+
     for (final input in ['7', 'not-an-integer']) {
       test('optional recording number $input does not reject the audio list',
           () async {

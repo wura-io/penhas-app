@@ -62,7 +62,7 @@ class _AudioModelParseData {
 
   static DateTime? parseDate(String date) {
     final timestamp = RegExp(
-      r'^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2}))[Tt ](\d{2}):?(\d{2})(?::?(\d{2}))?(?:[.,](\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$',
+      r'^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2}))[Tt ](\d{2})(?::?(\d{2}))?(?::?(\d{2}))?(?:[.,](\d+))? ?(Z|[+-]\d{2}(?::?\d{2})?)?$',
       caseSensitive: false,
     ).firstMatch(date);
     if (timestamp == null) return null;
@@ -74,7 +74,7 @@ class _AudioModelParseData {
         checked.month != month ||
         checked.day != day ||
         int.parse(timestamp[6]!) > 23 ||
-        int.parse(timestamp[7]!) > 59 ||
+        (timestamp[7] != null && int.parse(timestamp[7]!) > 59) ||
         (timestamp[8] != null && int.parse(timestamp[8]!) > 59)) {
       return null;
     }
@@ -86,11 +86,11 @@ class _AudioModelParseData {
         return null;
       }
       utcDate =
-          '${date.substring(0, date.length - zone.length)}${offset[1]}${offset[2]}:${offset[3] ?? '00'}';
+          '${date.substring(0, date.length - zone.length).trimRight()}${offset[1]}${offset[2]}:${offset[3] ?? '00'}';
     } else if (zone == null) {
       utcDate = '${utcDate}Z';
-    } else if (zone != 'Z') {
-      utcDate = '${date.substring(0, date.length - 1)}Z';
+    } else {
+      utcDate = '${date.substring(0, date.length - zone.length).trimRight()}Z';
     }
     try {
       return DateTime.parse(utcDate).toLocal();
