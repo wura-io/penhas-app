@@ -46,6 +46,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   PageProgressState _loadState = PageProgressState.initial;
   AudioEntity? _playingAudio;
   AudioEntity? _selectingAudioMenu;
+  bool _deleting = false;
 
   @override
   void initState() {
@@ -253,6 +254,50 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
     );
   }
 
+  Future<void> _confirmDelete(AudioEntity audio) async {
+    if (_deleting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title:
+            const Text('Apagar gravação?', style: kTextStyleAlertDialogTitle),
+        content: const Text(
+          'Deseja apagar este áudio? Ele deixará de aparecer em Minhas gravações.',
+          style: kTextStyleAlertDialogDescription,
+        ),
+        actions: [
+          PenhasButton.text(
+            child: const Text('Cancelar'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          PenhasButton.text(
+            child: const Text('Apagar'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true || !mounted || _deleting) return;
+    _deleting = true;
+    try {
+      await controller.delete(audio);
+      if (!mounted) return;
+      showSnackBar(
+        scaffoldKey: _scaffoldKey,
+        message: 'Esse áudio foi apagado',
+      );
+    } catch (_) {
+      if (mounted && (controller.errorMessage?.isEmpty ?? true)) {
+        showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Não foi possível apagar o áudio. Tente novamente.',
+        );
+      }
+    } finally {
+      _deleting = false;
+    }
+  }
+
   Future<void> _actionSheet(AudioEntity audio) async {
     final BuildContext context = _scaffoldKey.currentContext!;
     await showModalBottomSheet(
@@ -268,17 +313,10 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
               topRight: Radius.circular(20),
             ),
           ),
-          height: 270,
+          height: 160,
           child: Column(
             children: <Widget>[
               _buildDivider(),
-              Container(
-                padding: const EdgeInsets.all(16.0),
-                child: const Text(
-                  'Para solicitar o download do arquivo de áudio entrar em contato com PenhaS pelo chat ou email penhas@azmina.com.br',
-                  style: TextStyle(fontSize: 16.0),
-                ),
-              ),
               if (audio.id != null)
                 ListTile(
                   leading: const Icon(Icons.ios_share),
@@ -301,14 +339,18 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
                 title: const Text('Apagar'),
                 onTap: () {
                   Navigator.of(context).pop();
-                  controller.delete(audio);
+                  _confirmDelete(audio);
                 },
               ),
             ],
           ),
         );
       },
-    ).whenComplete(() => setState(() => _selectingAudioMenu = null));
+    ).whenComplete(() {
+      if (!mounted) return;
+      setState(() => _selectingAudioMenu = null);
+      controller.actionSheetState = const AudioTileAction.initial();
+    });
   }
 
   double _fullWidth() {

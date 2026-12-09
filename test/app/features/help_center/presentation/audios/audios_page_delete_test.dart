@@ -1,0 +1,125 @@
+import 'package:dartz/dartz.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:intl/date_symbol_data_local.dart';
+import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/entities/valid_fiel.dart';
+import 'package:penhas/app/core/error/failures.dart';
+import 'package:penhas/app/core/managers/audio_play_services.dart';
+import 'package:penhas/app/core/managers/audio_sync_manager.dart';
+import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
+import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
+import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
+import 'package:penhas/app/features/help_center/presentation/audios/audios_controller.dart';
+import 'package:penhas/app/features/help_center/presentation/audios/audios_page.dart';
+
+class _Repository extends Mock implements IAudiosRepository {}
+
+class _Player extends Mock implements IAudioPlayServices {}
+
+class _Sync extends Mock implements IAudioSyncManager {}
+
+class _Audio extends Fake implements AudioEntity {}
+
+class _Controller extends AudiosController {
+  _Controller({
+    required super.audiosRepository,
+    required super.audioPlayServices,
+    required super.audioSyncManager,
+  });
+
+  @override
+  void initUpdatesListener() {}
+}
+
+void main() {
+  late _Repository repository;
+  late _Controller controller;
+  late List<AudioEntity> recordings;
+  late bool failDelete;
+
+  setUpAll(() async {
+    await initializeDateFormatting('pt_BR');
+    registerFallbackValue(_Audio());
+  });
+
+  setUp(() {
+    repository = _Repository();
+    failDelete = false;
+    recordings = [
+      AudioEntity(
+        id: 'recording-id',
+        audioDuration: '0m15s',
+        createdAt: DateTime(2026, 12, 8, 14, 44),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false,
+      ),
+    ];
+    when(() => repository.fetch()).thenAnswer((_) async =>
+        right(AudioModel(audioList: recordings, message: 'Suas gravações')));
+    when(() => repository.delete(any())).thenAnswer((_) async {
+      if (failDelete) return left(ServerFailure());
+      recordings = [];
+      return right(const ValidField(message: ''));
+    });
+    final sync = _Sync();
+    when(() => sync.pendingUploads())
+        .thenAnswer((_) async => <Map<String, String>>[]);
+    final player = _Player();
+    when(() => player.dispose()).thenAnswer((_) async {});
+    controller = _Controller(
+      audiosRepository: repository,
+      audioPlayServices: player,
+      audioSyncManager: sync,
+    );
+  });
+
+  Future<void> openDelete(WidgetTester tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('Para solicitar o download'), findsNothing);
+    await tester.tap(find.text('Apagar'));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('cancel preserves the recording; confirming deletes then reports',
+      (tester) async {
+    await openDelete(tester);
+    expect(find.text('Cancelar'), findsOneWidget);
+    verifyNever(() => repository.delete(any()));
+    await tester.tap(find.text('Cancelar'));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Mais opções'), findsOneWidget);
+    verifyNever(() => repository.delete(any()));
+
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    verify(() => repository.delete(any())).called(1);
+    expect(find.byTooltip('Mais opções'), findsNothing);
+    expect(find.text('Esse áudio foi apagado'), findsOneWidget);
+  });
+
+  testWidgets('failed deletion keeps the item and shows an error',
+      (tester) async {
+    failDelete = true;
+    await openDelete(tester);
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    verify(() => repository.delete(any())).called(1);
+    expect(find.byTooltip('Mais opções'), findsOneWidget);
+    expect(find.text('Esse áudio foi apagado'), findsNothing);
+    expect(find.byType(SnackBar), findsOneWidget);
+  });
+}

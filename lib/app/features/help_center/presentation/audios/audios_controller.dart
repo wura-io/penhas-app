@@ -94,7 +94,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
     final Either<Failure, AudioModel> response = await _fetchProgress!;
 
-    response.fold(
+    await response.fold(
       (failure) => handleLoadPageError(failure),
       (session) => handleLoadSession(session),
     );
@@ -106,9 +106,13 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     _updateProgress = ObservableFuture(_audiosRepository.delete(audio));
 
     final Either<Failure, ValidField> response = await _updateProgress!;
-    response.fold(
-      (failure) => errorMessage = mapFailureMessage(failure),
-      (session) async => loadPage(),
+    await response.fold(
+      (failure) async {
+        final message = mapFailureMessage(failure);
+        errorMessage = message;
+        throw StateError(message);
+      },
+      (session) => loadPage(),
     );
   }
 

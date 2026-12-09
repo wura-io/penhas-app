@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -83,6 +85,42 @@ void main() {
       // assert
       verify(() => audiosRepository.delete(audioReference)).called(1);
       verify(() => audiosRepository.fetch()).called(1);
+    });
+
+    test('delete waits for the refreshed list before completing', () async {
+      final refreshed = Completer<Either<Failure, AudioModel>>();
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch()).thenAnswer((_) => refreshed.future);
+
+      var completed = false;
+      final deletion = sut.delete(audioReference).then((_) => completed = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, isFalse);
+      refreshed.complete(right(const AudioModel(audioList: [], message: '')));
+      await deletion;
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('delete failure keeps the loaded audio and reports an error',
+        () async {
+      sut.currentState = AudiosState.loaded(
+        [
+          AudioPlayTileEntity(
+            audio: audioReference,
+            description: '',
+            onPlayAudio: (_) {},
+            onActionSheet: (_) {},
+          )
+        ],
+        '',
+      );
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => left(ServerFailure()));
+
+      await expectLater(sut.delete(audioReference), throwsStateError);
+      expect(loadedTiles(sut.currentState), hasLength(1));
+      verifyNever(() => audiosRepository.fetch());
     });
 
     group('loadPage', () {
