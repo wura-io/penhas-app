@@ -70,6 +70,8 @@ void main() {
       await expectLater(
           stop.timeout(const Duration(milliseconds: 200)), completes);
       expect(starting.isCompleted, isFalse);
+      await expectLater(controller.stopAudioRecord(), throwsStateError);
+      verify(() => service.stop()).called(1);
       verify(() => navigator.pushReplacementNamed(
           '/mainboard/helpcenter/audios',
           arguments: true)).called(1);
@@ -79,6 +81,10 @@ void main() {
       await start;
       await stop;
     }
+    await expectLater(controller.stopAudioRecord(), throwsStateError);
+    verifyNever(() => service.stop());
+    verifyNever(() => navigator
+        .pushReplacementNamed('/mainboard/helpcenter/audios', arguments: true));
   });
 
   test('dispose failure after persisted stop never retries recording stop',

@@ -30,9 +30,9 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
     _starting = starting;
     try {
       await starting;
-      _started = true;
+      if (identical(_starting, starting)) _started = true;
     } finally {
-      _starting = null;
+      if (identical(_starting, starting)) _starting = null;
     }
   }
 
@@ -43,6 +43,7 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
     }
     await _audioServices.stop();
     _started = false;
+    _starting = null;
     unawaited(_releaseService());
     Modular.to.pushReplacementNamed(
       '/mainboard/helpcenter/audios',
