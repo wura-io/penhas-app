@@ -35,12 +35,16 @@ class StealthSecurityAction {
     if (_disposing) return Future<void>.value();
     _streamController ??= StreamController.broadcast();
     final pending = _pendingStart;
-    if (pending != null) return pending;
+    if (pending != null &&
+        (_pendingStop == null || _stopVersion != _startVersion)) {
+      return pending;
+    }
     ++_startVersion;
     final stopping = _pendingStop;
     late final Future<void> started;
     started = (() async {
       if (stopping != null) await stopping;
+      if (_disposing) return;
       if (_nativeStartAttempted && !_recordingStarted) {
         await _audioServices.stop();
         _nativeStartAttempted = false;

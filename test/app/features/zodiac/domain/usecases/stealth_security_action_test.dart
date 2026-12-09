@@ -233,6 +233,50 @@ void main() {
       verify(() => audioServices.start()).called(1);
     });
 
+    test('a start queued after a stop during first start opens a new capture',
+        () async {
+      _configureMock();
+      final firstCapture = Completer<void>();
+      var starts = 0;
+      when(() => audioServices.start()).thenAnswer(
+          (_) => ++starts == 1 ? firstCapture.future : Future<void>.value());
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+      final running = <bool>[];
+      final subscription = stealthSecurityAction.isRunning.listen(running.add);
+      addTearDown(subscription.cancel);
+
+      final first = stealthSecurityAction.start();
+      await untilCalled(() => audioServices.start());
+      final stopping = stealthSecurityAction.stop();
+      final restarting = stealthSecurityAction.start();
+      firstCapture.complete();
+      await Future.wait([first, stopping, restarting]);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(starts, 2);
+      expect(running.last, isTrue);
+    });
+
+    test('dispose during queued restart never requests location again',
+        () async {
+      _configureMock();
+      final nativeStop = Completer<void>();
+      when(() => audioServices.stop()).thenAnswer((_) => nativeStop.future);
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+      await stealthSecurityAction.start();
+
+      final stopping = stealthSecurityAction.stop();
+      await untilCalled(() => audioServices.stop());
+      final restarting = stealthSecurityAction.start();
+      final disposing = stealthSecurityAction.dispose();
+      nativeStop.complete();
+      await Future.wait([stopping, restarting, disposing]);
+
+      verify(() => locationServices.requestPermission(
+          title: any(named: 'title'),
+          description: any(named: 'description'))).called(1);
+    });
+
     test('a stop queued after a restart also stops the replacement recording',
         () async {
       _configureMock();
