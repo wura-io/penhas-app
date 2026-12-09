@@ -160,6 +160,29 @@ void main() {
     expect(tester.widget<PopScope>(pop).canPop, isTrue);
   });
 
+  testWidgets('recording failure notice cannot leak to another route',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final controller = _Controller();
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('microphone unavailable'));
+    when(() => controller.dispose()).thenAnswer((_) async {});
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pumpAndSettle();
+    expect(find.text('Não foi possível iniciar a gravação.'), findsOneWidget);
+
+    final page = tester.element(find.byType(AudioRecordPage));
+    unawaited(Navigator.of(page).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Outra rota')))));
+    await tester.pumpAndSettle();
+    expect(find.text('Outra rota'), findsOneWidget);
+    expect(find.text('Não foi possível iniciar a gravação.'), findsNothing);
+  });
+
   for (final succeeds in [true, false]) {
     testWidgets(
         'stop while start is pending ${succeeds ? 'waits for capture' : 'exits without saving'}',

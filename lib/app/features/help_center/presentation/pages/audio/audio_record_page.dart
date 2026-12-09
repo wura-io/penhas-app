@@ -179,39 +179,41 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       onPopInvokedWithResult: (didPop, result) async {
         if (!didPop) await _stop();
       },
-      child: Scaffold(
-        key: _scaffoldKey,
-        appBar: AppBar(
-          backgroundColor: DesignSystemColors.ligthPurple,
-          foregroundColor: DesignSystemColors.white,
-        ),
-        body: SafeArea(
-          child: ListView(
-            padding: const EdgeInsets.all(24),
-            children: [
-              SizedBox(
-                height: 280,
-                child: SoundRecordWidget(
-                  audioActivity: _audioActivity,
-                  onPressed: _stop,
+      child: ScaffoldMessenger(
+        child: Scaffold(
+          key: _scaffoldKey,
+          appBar: AppBar(
+            backgroundColor: DesignSystemColors.ligthPurple,
+            foregroundColor: DesignSystemColors.white,
+          ),
+          body: SafeArea(
+            child: ListView(
+              padding: const EdgeInsets.all(24),
+              children: [
+                SizedBox(
+                  height: 280,
+                  child: SoundRecordWidget(
+                    audioActivity: _audioActivity,
+                    onPressed: _stop,
+                  ),
                 ),
-              ),
-              AudioRecordControls(
-                activity: _audioActivity,
-                busy: _changingRecording,
-                onPause: controller.supportsPause
-                    ? () => _changeRecording(controller.pauseAudioRecord)
-                    : null,
-                onResume: controller.supportsPause
-                    ? () => _changeRecording(controller.resumeAudioRecord)
-                    : null,
-              ),
-              if (_stopFailed)
-                TextButton(
-                  onPressed: _leaveWithoutConfirmation,
-                  child: const Text('Sair sem confirmar salvamento'),
+                AudioRecordControls(
+                  activity: _audioActivity,
+                  busy: _changingRecording,
+                  onPause: controller.supportsPause
+                      ? () => _changeRecording(controller.pauseAudioRecord)
+                      : null,
+                  onResume: controller.supportsPause
+                      ? () => _changeRecording(controller.resumeAudioRecord)
+                      : null,
                 ),
-            ],
+                if (_stopFailed)
+                  TextButton(
+                    onPressed: _leaveWithoutConfirmation,
+                    child: const Text('Sair sem confirmar salvamento'),
+                  ),
+              ],
+            ),
           ),
         ),
       ),
