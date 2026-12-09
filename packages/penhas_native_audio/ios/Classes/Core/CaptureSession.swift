@@ -155,7 +155,7 @@ public final class CaptureSession {
         interrupted = true
         resuming = false
     }
-    public func fail() throws {
+    public func fail(reconcile: (() -> Void)? = nil) throws {
         if stopped { return }
         // Persist failure even if repairing the partial segment itself fails.
         do { try finalize() }
@@ -163,11 +163,13 @@ public final class CaptureSession {
             try store.updateSession(session, owner: owner, state: "failed", capturedFrames: totalBytes / 2,
                                     eventType: "capture_error", source: "native_observation", reason: "capture_failed")
             stopped = true
+            reconcile?()
             throw error
         }
         try store.updateSession(session, owner: owner, state: "failed", capturedFrames: totalBytes / 2,
                                 eventType: "capture_error", source: "native_observation", reason: "capture_failed")
         stopped = true
+        reconcile?()
     }
     private func finalize() throws {
         guard let id = current else { return }

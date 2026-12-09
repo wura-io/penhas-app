@@ -189,7 +189,7 @@ final class NativeAudio {
         do {
             initialState = try capture.snapshot().channelState
         } catch {
-            try? capture.fail()
+            try? capture.fail(reconcile: { self.uploader?.reconcile() })
             try? audio.setActive(false, options: .notifyOthersOnDeactivation)
             throw error
         }
