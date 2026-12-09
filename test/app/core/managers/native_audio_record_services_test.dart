@@ -31,6 +31,18 @@ class _GrantedRecorder extends NativeAudioRecordServices {
       const AudioPermissionState.granted();
 }
 
+class _FailingDurationsRecorder extends NativeAudioRecordServices {
+  _FailingDurationsRecorder()
+      : super(
+          configuration: _Configuration(),
+          durations: () async => throw StateError('duration unavailable'),
+        );
+
+  @override
+  Future<AudioPermissionState> requestPermission() async =>
+      const AudioPermissionState.granted();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const methods = MethodChannel('penhas/evidence');
@@ -41,6 +53,105 @@ void main() {
   tearDown(() {
     messenger.setMockMethodCallHandler(methods, null);
     messenger.setMockMethodCallHandler(events, null);
+  });
+
+  test('failed start cancels native listener and stops partial capture',
+      () async {
+    final eventsCalled = <String>[];
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(events, (call) async {
+      eventsCalled.add(call.method);
+      return null;
+    });
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      calls.add(call.method);
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'stop') return null;
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _FailingDurationsRecorder();
+    try {
+      await expectLater(recorder.start(), throwsStateError);
+      expect(calls, contains('stop'));
+      expect(eventsCalled, containsAllInOrder(['listen', 'cancel']));
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  for (final outcome in ['stopped', 'failed', 'different-session']) {
+    test('stop confirms persisted $outcome for the active session', () async {
+      messenger.setMockMethodCallHandler(events, (_) async => null);
+      String? startedSession;
+      var stateReads = 0;
+      messenger.setMockMethodCallHandler(methods, (call) async {
+        if (call.method == 'configuredOwner') return 'owner';
+        if (call.method == 'getState') {
+          if (++stateReads <= 2) return {'state': 'idle'};
+          return {
+            'state': outcome == 'failed' ? 'failed' : 'stopped',
+            'session':
+                outcome == 'different-session' ? 'previous' : startedSession,
+          };
+        }
+        if (call.method == 'start') {
+          startedSession =
+              (call.arguments as Map<Object?, Object?>)['session'] as String;
+          return null;
+        }
+        if (call.method == 'stop') return null;
+        throw StateError('Unexpected call: ${call.method}');
+      });
+      final recorder = _GrantedRecorder();
+      try {
+        await recorder.start();
+        expect(startedSession, isNotEmpty);
+        if (outcome == 'stopped') {
+          await recorder.stop();
+        } else {
+          await expectLater(recorder.stop(), throwsStateError);
+        }
+        expect(stateReads, 3);
+      } finally {
+        await recorder.dispose();
+      }
+    });
+  }
+
+  test('an iOS stop exception cannot turn into success on retry', () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var stateReads = 0;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        if (++stateReads <= 2) return {'state': 'idle'};
+        return {'state': 'stopped', 'session': session};
+      }
+      if (call.method == 'start') {
+        session =
+            (call.arguments as Map<Object?, Object?>)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        if (++stops == 1) {
+          throw PlatformException(code: 'finalization', message: 'disk failed');
+        }
+        return null;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
+      await expectLater(recorder.stop(), throwsStateError);
+      expect(stops, 1);
+    } finally {
+      await recorder.dispose();
+    }
   });
 
   for (final recoveredState in ['stopped', 'needs_user_action']) {

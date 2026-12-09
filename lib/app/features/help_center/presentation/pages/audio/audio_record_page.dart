@@ -27,26 +27,37 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   AudioActivity? _audioActivity;
   bool _changingRecording = false;
   bool _stopping = false;
+  bool _stopFailed = false;
   bool _startFailed = false;
+  Future<void>? _starting;
   StreamSubscription? _streamSubscription;
   AudioRecordController get controller => widget.controller;
+
+  Future<void> _beginRecording() async {
+    try {
+      await controller.startAudioRecord();
+    } catch (_) {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        // Still allow the user to leave without claiming a saved recording.
+      }
+      if (!mounted) return;
+      setState(() {
+        _startFailed = true;
+        _audioActivity = AudioActivity('', 0, status: 'error');
+      });
+      showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Não foi possível iniciar a gravação.');
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
-      try {
-        await controller.startAudioRecord();
-      } catch (_) {
-        if (!mounted) return;
-        setState(() {
-          _startFailed = true;
-          _audioActivity = AudioActivity('', 0, status: 'error');
-        });
-        showSnackBar(
-            scaffoldKey: _scaffoldKey,
-            message: 'Não foi possível iniciar a gravação.');
-      }
+    WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
+      _starting = _beginRecording();
     });
 
     _streamSubscription = controller.audioActivity.listen((event) {
@@ -88,21 +99,35 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
 
   Future<void> _stop() async {
     if (_stopping) return;
-    if (_startFailed) {
-      Modular.to.pop(false);
-      return;
-    }
     setState(() => _stopping = true);
     try {
+      await _starting;
+      if (!mounted) return;
+      if (_startFailed) {
+        Modular.to.pop(false);
+        return;
+      }
       await controller.stopAudioRecord();
     } catch (_) {
       if (!mounted) return;
-      setState(() => _stopping = false);
+      setState(() {
+        _stopping = false;
+        _stopFailed = true;
+      });
       showSnackBar(
         scaffoldKey: _scaffoldKey,
         message: 'Não foi possível salvar o áudio. Tente novamente.',
       );
     }
+  }
+
+  Future<void> _leaveWithoutConfirmation() async {
+    try {
+      await controller.dispose();
+    } catch (_) {
+      // Releasing a failed listener must not trap the user on this page.
+    }
+    if (mounted) Modular.to.pop(false);
   }
 
   @override
@@ -139,6 +164,11 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
                     ? () => _changeRecording(controller.resumeAudioRecord)
                     : null,
               ),
+              if (_stopFailed)
+                TextButton(
+                  onPressed: _leaveWithoutConfirmation,
+                  child: const Text('Sair sem confirmar salvamento'),
+                ),
             ],
           ),
         ),

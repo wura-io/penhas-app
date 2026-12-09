@@ -117,6 +117,35 @@ void main() {
     expect(find.text('Salvo neste aparelho · envio pendente'), findsOneWidget);
   });
 
+  testWidgets('saved confirmation disappears when leaving recordings',
+      (tester) async {
+    when(() => mockController.currentState)
+        .thenReturn(const AudiosState.initial());
+    await tester.pumpWidget(MaterialApp(
+        home: Builder(
+      builder: (context) => Scaffold(
+        body: TextButton(
+          onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
+              builder: (_) => AudiosPage(
+                    controller: mockController,
+                    showSavedMessage: true,
+                  ))),
+          child: const Text('Abrir gravações'),
+        ),
+      ),
+    )));
+    await tester.tap(find.text('Abrir gravações'));
+    await tester.pumpAndSettle();
+    expect(
+        find.text('Áudio gravado e salvo em Minhas gravações'), findsOneWidget);
+
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+    expect(find.text('Abrir gravações'), findsOneWidget);
+    expect(
+        find.text('Áudio gravado e salvo em Minhas gravações'), findsNothing);
+  });
+
   testWidgets('Audios Page With State Error', (tester) async {
     // arrange
     const messageError = 'Message error';

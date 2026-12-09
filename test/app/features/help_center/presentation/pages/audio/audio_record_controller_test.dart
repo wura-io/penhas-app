@@ -53,6 +53,34 @@ void main() {
         .pushReplacementNamed('/mainboard/helpcenter/audios', arguments: true));
   });
 
+  test('a pending start is settled before a stop can confirm persistence',
+      () async {
+    final starting = Completer<void>();
+    when(() => service.start()).thenAnswer((_) => starting.future);
+    final start = controller.startAudioRecord();
+    final stop = expectLater(controller.stopAudioRecord(), completes);
+    await Future<void>.delayed(Duration.zero);
+    verifyNever(() => service.stop());
+    starting.complete();
+    await start;
+    await stop;
+    verify(() => service.stop()).called(1);
+    verify(() => navigator.pushReplacementNamed('/mainboard/helpcenter/audios',
+        arguments: true)).called(1);
+  });
+
+  test('dispose failure after persisted stop never retries recording stop',
+      () async {
+    when(() => service.dispose()).thenThrow(StateError('listener failed'));
+    await controller.startAudioRecord();
+    await controller.stopAudioRecord();
+
+    verify(() => service.stop()).called(1);
+    verify(() => service.dispose()).called(1);
+    verify(() => navigator.pushReplacementNamed('/mainboard/helpcenter/audios',
+        arguments: true)).called(1);
+  });
+
   test('failed start cannot be confirmed as saved', () async {
     when(() => service.start()).thenThrow(StateError('permission denied'));
     await expectLater(controller.startAudioRecord(), throwsStateError);

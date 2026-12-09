@@ -90,32 +90,35 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      key: _scaffoldKey,
-      appBar: AppBar(
-        elevation: 0.0,
-        title: const Text('Minhas gravações'),
-        actions: [
-          IconButton(
-            tooltip: 'Avisos de recuperação',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => RecoveryHistoryPage(
-                load: () =>
-                    nativeRecoveryHistory(Modular.get<IApiServerConfigure>()),
-              ),
-            )),
-          ),
-        ],
-        backgroundColor: DesignSystemColors.ligthPurple,
-        foregroundColor: DesignSystemColors.white,
-      ),
-      body: PageProgressIndicator(
-        progressState: _loadState,
-        progressMessage: 'Carregando...',
-        child: SafeArea(
-          child: Observer(
-            builder: (context) => _buildBody(controller.currentState),
+    return ScaffoldMessenger(
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: AppBar(
+          elevation: 0.0,
+          title: const Text('Minhas gravações'),
+          actions: [
+            IconButton(
+              tooltip: 'Avisos de recuperação',
+              icon: const Icon(Icons.history),
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => RecoveryHistoryPage(
+                  load: () =>
+                      nativeRecoveryHistory(Modular.get<IApiServerConfigure>()),
+                ),
+              )),
+            ),
+          ],
+          backgroundColor: DesignSystemColors.ligthPurple,
+          foregroundColor: DesignSystemColors.white,
+        ),
+        body: PageProgressIndicator(
+          progressState: _loadState,
+          progressMessage: 'Carregando...',
+          child: SafeArea(
+            child: Observer(
+              builder: (context) => _buildBody(controller.currentState),
+            ),
           ),
         ),
       ),

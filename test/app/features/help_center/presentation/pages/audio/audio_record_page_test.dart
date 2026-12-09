@@ -72,4 +72,70 @@ void main() {
         find.text('Áudio gravado e salvo em Minhas gravações'), findsNothing);
     await updates.close();
   });
+
+  for (final succeeds in [true, false]) {
+    testWidgets(
+        'stop while start is pending ${succeeds ? 'waits for capture' : 'exits without saving'}',
+        (tester) async {
+      final updates = StreamController<AudioActivity>.broadcast();
+      addTearDown(updates.close);
+      final starting = Completer<void>();
+      final controller = _Controller();
+      final navigator = _Navigator();
+      Modular.navigatorDelegate = navigator;
+      when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+      when(() => controller.startAudioRecord())
+          .thenAnswer((_) => starting.future);
+      when(() => controller.stopAudioRecord()).thenAnswer((_) async {});
+      when(() => controller.supportsPause).thenReturn(false);
+      when(() => controller.dispose()).thenAnswer((_) async {});
+      await tester.pumpWidget(
+          MaterialApp(home: AudioRecordPage(controller: controller)));
+      await tester.pump();
+
+      await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+      await tester.pump();
+      verifyNever(() => controller.stopAudioRecord());
+      if (succeeds) {
+        starting.complete();
+        await tester.pump();
+        verify(() => controller.stopAudioRecord()).called(1);
+        verifyNever(() => navigator.pop(false));
+      } else {
+        starting.completeError(StateError('microphone denied'));
+        await tester.pump();
+        verifyNever(() => controller.stopAudioRecord());
+        verify(() => navigator.pop(false)).called(1);
+      }
+    });
+  }
+
+  testWidgets('failed finalization can exit without claiming a saved audio',
+      (tester) async {
+    final updates = StreamController<AudioActivity>.broadcast();
+    addTearDown(updates.close);
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenThrow(StateError('finalization failed'));
+    when(() => controller.dispose()).thenAnswer((_) async {});
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    updates.add(AudioActivity('00:05:50', 0));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    expect(find.text('Sair sem confirmar salvamento'), findsOneWidget);
+    await tester.tap(find.text('Sair sem confirmar salvamento'));
+    await tester.pump();
+    verify(() => controller.dispose()).called(1);
+    verify(() => navigator.pop(false)).called(1);
+    expect(
+        find.text('Áudio gravado e salvo em Minhas gravações'), findsNothing);
+  });
 }

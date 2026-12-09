@@ -5,6 +5,7 @@ import 'package:mobx/mobx.dart';
 
 import '../../../../../core/managers/audio_record_services.dart';
 import '../../../../../core/managers/native_audio_record_services.dart';
+import '../../../../../shared/logger/log.dart';
 import '../../../../authentication/presentation/shared/map_failure_message.dart';
 
 part 'audio_record_controller.g.dart';
@@ -21,18 +22,32 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
 
   final IAudioRecordServices _audioServices;
   bool _started = false;
+  Future<void>? _starting;
 
   @action
   Future<void> startAudioRecord() async {
-    await _audioServices.start();
-    _started = true;
+    final starting = _audioServices.start();
+    _starting = starting;
+    try {
+      await starting;
+      _started = true;
+    } finally {
+      _starting = null;
+    }
   }
 
   @action
   Future<void> stopAudioRecord() async {
+    final starting = _starting;
+    if (starting != null) await starting;
     if (!_started) throw StateError('Gravação não iniciada');
-    await dispose();
+    await _audioServices.stop();
     _started = false;
+    try {
+      await _audioServices.dispose();
+    } catch (error, stack) {
+      logError(error, stack);
+    }
     Modular.to.pushReplacementNamed(
       '/mainboard/helpcenter/audios',
       arguments: true,
@@ -51,8 +66,5 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
     if (service is NativeAudioRecordServices) await service.resume();
   }
 
-  Future<void> dispose() async {
-    await _audioServices.stop();
-    await _audioServices.dispose();
-  }
+  Future<void> dispose() => _audioServices.dispose();
 }

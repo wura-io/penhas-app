@@ -146,6 +146,27 @@ final class NativeAudio {
         let audio = AVAudioSession.sharedInstance()
         guard audio.recordPermission == .granted else { throw StoreError.invalid }
         try audio.setCategory(.record, mode: .default)
+        var initialized = false
+        defer {
+            if !initialized {
+                if self.capture != nil || self.engine != nil {
+                    self.startReply = nil
+                    do { try stop(failed: true) }
+                    catch {
+                        generation = UUID()
+                        self.engine?.inputNode.removeTap(onBus: 0)
+                        self.engine?.stop()
+                        self.engine = nil
+                        self.capture = nil
+                        observers.forEach { NotificationCenter.default.removeObserver($0) }
+                        observers.removeAll()
+                        try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+                    }
+                } else {
+                    try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+                }
+            }
+        }
         try audio.setActive(true)
         let engine = AVAudioEngine()
         let input = engine.inputNode
@@ -248,6 +269,7 @@ final class NativeAudio {
         queue.asyncAfter(deadline: .now() + 10) {
             if self.generation == currentGeneration && self.startReply != nil { self.fail("No microphone samples received") }
         }
+        initialized = true
     }
     private func scheduleResumeTimeout(capture: CaptureSession, generation: UUID) throws {
         let attemptID = try capture.snapshot().events.last?.id
