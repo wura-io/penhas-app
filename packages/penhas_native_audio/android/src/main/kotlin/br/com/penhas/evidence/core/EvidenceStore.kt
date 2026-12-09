@@ -152,6 +152,12 @@ class EvidenceStore(val root: File, private val beforeWrite: (String) -> Unit = 
         if (value.state == "stopped") confirmedStopped(id, owner) else value
     }
 
+    fun reconcileInactiveStart(id: String, owner: String): SessionState = synchronized(lock) {
+        val value = session(id, owner)
+        if (value.state == "starting") recoverSession(value)
+        inactiveSession(id, owner)
+    }
+
     fun sessions(owner: String): List<SessionState> = synchronized(lock) {
         allSessions().filter { it.owner == owner }.sortedWith(compareBy({ it.startedAt }, { it.id }))
     }

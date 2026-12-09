@@ -342,11 +342,21 @@ final class NativeAudio {
     }
 
     private func fail(_ message: String) {
+        let attemptedSession = capture?.id
         do { try stop(failed: true) }
         catch {
-            emit(["type": "state", "state": "failed", "message": "\(message); persistence: \(error.localizedDescription)"])
+            var failure: [String: Any] = ["type": "state", "state": "failed",
+                                          "message": "\(message); persistence: \(error.localizedDescription)"]
+            if let attemptedSession { failure["session"] = attemptedSession }
+            emit(failure)
             return
         }
-        emit(state.merging(["type": "state", "message": message]) { _, new in new })
+        if let attemptedSession {
+            let latest = (state["session"] as? String)?.caseInsensitiveCompare(attemptedSession) == .orderedSame
+                ? state : ["state": "failed"]
+            emit(latest.merging(["type": "state", "session": attemptedSession, "message": message]) { _, new in new })
+        } else {
+            emit(["type": "state", "state": "failed", "message": message])
+        }
     }
 }

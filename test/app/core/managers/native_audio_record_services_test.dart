@@ -600,6 +600,106 @@ void main() {
     }
   });
 
+  test('failed native event belongs to the active session only', () async {
+    final listening = Completer<MockStreamHandlerEventSink>();
+    final eventChannel = EventChannel(events.name);
+    messenger.setMockStreamHandler(
+        eventChannel,
+        MockStreamHandler.inline(
+            onListen: (_, sink) => listening.complete(sink)));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    String? session;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    try {
+      await recorder.start();
+      final sink = await listening.future;
+      sink.success({'type': 'state', 'state': 'failed'});
+      sink.success({'type': 'state', 'state': 'failed', 'session': 'older'});
+      await Future<void>.delayed(Duration.zero);
+      expect(progress, isEmpty);
+
+      sink.success({'type': 'state', 'state': 'failed', 'session': session});
+      await Future<void>.delayed(Duration.zero);
+      expect(progress.single.status, 'failed');
+    } finally {
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
+  test('failed start cleanup completes while a native stop is pending',
+      () async {
+    final nativeStart = Completer<void>();
+    final nativeStop = Completer<Map<String, dynamic>>();
+    final cleanup = Completer<Map<String, dynamic>>();
+    final startRequested = Completer<void>();
+    final stopRequested = Completer<void>();
+    final cleanupRequested = Completer<void>();
+    String? session;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        startRequested.complete();
+        await nativeStart.future;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        stopRequested.complete();
+        return nativeStop.future;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        cleanupRequested.complete();
+        return cleanup.future;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final starting = recorder.start();
+    final startFailure =
+        expectLater(starting, throwsA(isA<PlatformException>()));
+    Future<void>? stopping;
+    try {
+      await startRequested.future;
+      stopping = recorder.stop();
+      final stopFailure = expectLater(stopping, throwsStateError);
+      await stopRequested.future;
+      nativeStart.completeError(PlatformException(code: 'first_read_failed'));
+      await cleanupRequested.future;
+      expect(nativeStop.isCompleted, isFalse);
+      cleanup.complete({'state': 'failed', 'session': session});
+      await startFailure;
+      nativeStop.complete({'state': 'failed', 'session': session});
+      await stopFailure;
+    } finally {
+      if (!nativeStart.isCompleted) {
+        nativeStart.completeError(PlatformException(code: 'test_cleanup'));
+      }
+      if (!cleanup.isCompleted)
+        cleanup.complete({'state': 'failed', 'session': session});
+      if (!nativeStop.isCompleted)
+        nativeStop.complete({'state': 'failed', 'session': session});
+      await starting.then<void>((_) {}, onError: (Object _) {});
+      await stopping?.then<void>((_) {}, onError: (Object _) {});
+      await recorder.dispose();
+    }
+  });
+
   test('explicit needs-user-action state is visible without warning events',
       () async {
     messenger.setMockMethodCallHandler(events, (_) async => null);
