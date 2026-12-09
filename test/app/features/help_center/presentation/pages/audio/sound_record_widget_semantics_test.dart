@@ -124,6 +124,25 @@ void main() {
         DesignSystemColors.bluishPurple);
   });
 
+  testWidgets('recording pulse leaves room before the pause control',
+      (tester) async {
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: ListView(children: [
+          SoundRecordWidget(
+            audioActivity: AudioActivity('00:05:50', 0, status: 'recording'),
+            onPressed: () {},
+          ),
+          OutlinedButton(
+              onPressed: () {}, child: const Text('Pausar gravação')),
+        ]),
+      ),
+    ));
+    final circle = tester.getRect(find.byType(Ink));
+    final pause = tester.getRect(find.byType(OutlinedButton));
+    expect(pause.top - circle.bottom, greaterThanOrEqualTo(60));
+  });
+
   testWidgets('renames the state node when the native state changes',
       (tester) async {
     final handle = tester.ensureSemantics();
