@@ -644,6 +644,7 @@ final class CaptureSessionTests: XCTestCase {
         let capture = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
                                          sampleRate: 8000, chunkSeconds: 1, maxSeconds: 2)
         try capture.append(Data([1, 0, 2, 0])); try capture.stop(); try capture.stop()
+        XCTAssertEqual(try capture.snapshot().events.last?.source, "user")
         try capture.append(Data([3, 0]))
         let record = try XCTUnwrap(store.list(owner: "a").first)
         XCTAssertEqual(try store.read(record.id).dropFirst(44), Data([1, 0, 2, 0]))
@@ -660,6 +661,8 @@ final class CaptureSessionTests: XCTestCase {
         try capture.append(samples)
         XCTAssertTrue(capture.stopped)
         try capture.stop()
+        XCTAssertEqual(try capture.snapshot().events.last?.source, "native_observation")
+        XCTAssertEqual(try capture.snapshot().events.last?.reason, "max_duration_reached")
         let records = try store.list(owner: "a")
         XCTAssertEqual(records.map(\.sequence), [1, 2])
         let recorded = try records.reduce(into: Data()) { $0.append(try store.read($1.id).dropFirst(44)) }

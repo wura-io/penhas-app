@@ -97,7 +97,7 @@ public final class CaptureSession {
             resuming = false
             if segmentBytes == chunkBytes { try finalize() }
         }
-        if totalBytes == maxBytes { try stop() }
+        if totalBytes == maxBytes { try stop(source: "native_observation", reason: "max_duration_reached") }
     }
 
     public func interrupt(reason: String) throws {
@@ -137,7 +137,7 @@ public final class CaptureSession {
         resuming = permitted
     }
 
-    public func stop() throws {
+    public func stop(source: String = "user", reason: String = "unknown") throws {
         if stopped { return }
         if totalBytes == 0 {
             try fail()
@@ -145,7 +145,7 @@ public final class CaptureSession {
         }
         try finalize()
         try updateSession(session, owner: owner, state: "stopped", capturedFrames: totalBytes / 2,
-                                eventType: "stop")
+                                eventType: "stop", source: source, reason: reason)
         stopped = true
     }
     public func resumeFailed() throws {

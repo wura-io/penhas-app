@@ -58,7 +58,7 @@ class CaptureSession(
             resuming = false
             if (segmentBytes == chunkBytes) finalizeSegment()
         }
-        if (totalBytes == maxBytes) stop()
+        if (totalBytes == maxBytes) stop(source = "native_observation", reason = "max_duration_reached")
     }
 
     private fun observeClock() {
@@ -121,14 +121,15 @@ class CaptureSession(
         resuming = true
     }
 
-    fun stop() {
+    fun stop(source: String = "user", reason: String = "unknown") {
         if (stopped) return
         if (totalBytes == 0) {
             fail()
             return
         }
         finalizeSegment()
-        updateSession(session, owner, "stopped", totalBytes.toLong() / 2, eventType = "stop")
+        updateSession(session, owner, "stopped", totalBytes.toLong() / 2,
+            eventType = "stop", source = source, reason = reason)
         stopped = true
     }
     fun fail() {
