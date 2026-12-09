@@ -10,6 +10,7 @@ import 'package:penhas/app/core/entities/valid_fiel.dart';
 import 'package:penhas/app/core/error/failures.dart';
 import 'package:penhas/app/core/managers/audio_play_services.dart';
 import 'package:penhas/app/core/managers/audio_sync_manager.dart';
+import 'package:penhas/app/features/authentication/presentation/shared/page_progress_indicator.dart';
 import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
 import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
@@ -539,8 +540,51 @@ void main() {
           throwsA(isA<AudioDeleteRefreshFailure>().having(
               (error) => error.cause, 'cause', isA<TimeoutException>())),
         );
+        expect(sut.loadState, isNot(PageProgressState.loading));
       } finally {
         stalled.complete(right(const AudioModel(audioList: [], message: '')));
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(sut.currentState, const AudiosState.initial());
+    });
+
+    test('failed listener replacement reports only the deletion refresh error',
+        () async {
+      const nativeEvents = MethodChannel('penhas/evidence/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(nativeEvents, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(nativeEvents, null));
+      final updates = StreamController<TaskUpdate>.broadcast();
+      addTearDown(updates.close);
+      when(() => audioSyncManager.updates).thenAnswer((_) => updates.stream);
+      when(() => audioSyncManager.pendingUploads())
+          .thenThrow(StateError('uploads unavailable'));
+      when(() => audioPlayServices.dispose()).thenAnswer((_) async {});
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      final stalled = Completer<Either<Failure, AudioModel>>();
+      var fetches = 0;
+      when(() => audiosRepository.fetch()).thenAnswer((_) => ++fetches == 1
+          ? stalled.future
+          : Future.value(right(const AudioModel(audioList: [], message: ''))));
+      sut.initUpdatesListener();
+      addTearDown(sut.dispose);
+
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audiosRepository.fetch());
+      updates.add(TaskStatusUpdate(
+          UploadTask(
+              taskId: 'chunk',
+              filename: 'audio.aac',
+              url: 'https://example.test/upload'),
+          TaskStatus.complete));
+      try {
+        await expectLater(deletion, throwsA(isA<AudioDeleteRefreshFailure>()));
+        expect(sut.lastError, isNull);
+      } finally {
+        stalled.complete(
+            right(const AudioModel(audioList: [], message: 'Obsoleto')));
       }
     });
 

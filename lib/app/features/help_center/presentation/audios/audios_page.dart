@@ -75,11 +75,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   }
 
   void _scheduleQueuedErrors() {
-    if (_isVisible && _selectingAudioMenu == null) {
-      _flushQueuedErrors();
-    } else {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _flushQueuedErrors());
-    }
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushQueuedErrors());
+    WidgetsBinding.instance.scheduleFrame();
   }
 
   void _flushQueuedErrors() {

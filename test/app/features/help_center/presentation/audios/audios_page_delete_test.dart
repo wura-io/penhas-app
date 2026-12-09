@@ -13,6 +13,7 @@ import 'package:penhas/app/shared/design_system/colors.dart';
 import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
 import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
+import 'package:penhas/app/features/help_center/domain/states/audios_state.dart';
 import 'package:penhas/app/features/help_center/presentation/audios/audios_controller.dart';
 import 'package:penhas/app/features/help_center/presentation/audios/audios_page.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/audio_play_widget.dart';
@@ -31,6 +32,17 @@ class _Controller extends AudiosController {
     required super.audioPlayServices,
     required super.audioSyncManager,
   });
+
+  bool emitErrorOnStateRead = false;
+
+  @override
+  AudiosState get currentState {
+    if (emitErrorOnStateRead) {
+      emitErrorOnStateRead = false;
+      publishError('Falha durante build');
+    }
+    return super.currentState;
+  }
 
   @override
   void initUpdatesListener() {}
@@ -210,6 +222,42 @@ void main() {
         find.text(
             'O servidor está com problema neste momento, tente novamente.'),
         findsOneWidget);
+  });
+
+  testWidgets('returning route drains queued errors outside the build',
+      (tester) async {
+    final page = AudiosPage(controller: controller);
+    await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+            data: const MediaQueryData(size: Size(400, 800)), child: page)));
+    await tester.pumpAndSettle();
+    final pageContext = tester.element(find.byType(AudiosPage));
+    unawaited(Navigator.of(pageContext).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Outra rota')))));
+    await tester.pumpAndSettle();
+    controller.publishError('Falha na rota anterior');
+    await tester.pump();
+
+    Navigator.of(pageContext).pop();
+    await tester.pumpWidget(MaterialApp(
+        home: MediaQuery(
+            data: const MediaQueryData(size: Size(401, 800)), child: page)));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('Falha na rota anterior'), findsOneWidget);
+  });
+
+  testWidgets('an error emitted during build is presented after that frame',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    controller.emitErrorOnStateRead = true;
+    await controller.loadPage();
+    await tester.pump();
+    expect(tester.takeException(), isNull);
+    await tester.pumpAndSettle();
+    expect(find.text('Falha durante build'), findsOneWidget);
   });
 
   testWidgets('options remain scrollable with playback error on a short screen',

@@ -226,6 +226,14 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
             throw AudioDeleteRefreshFailure();
           }
         } catch (error) {
+          if (error is TimeoutException) {
+            final pending = _superseded;
+            _superseded = Completer<void>();
+            ++_loadVersion;
+            _latestReload = Future<bool>.value(false);
+            _fetchProgress = null;
+            pending?.complete();
+          }
           if (error is AudioDeleteRefreshFailure) rethrow;
           throw AudioDeleteRefreshFailure(error);
         } finally {
@@ -267,7 +275,8 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     if (_deleteRefreshPending) {
       if (!_deleteReplacementStarted) {
         _deleteReplacementStarted = true;
-        unawaited(loadPage());
+        unawaited(_reloadPage()
+            .then<void>((_) {}, onError: (Object _, StackTrace __) {}));
       } else {
         _listenerRefreshQueued = true;
       }
