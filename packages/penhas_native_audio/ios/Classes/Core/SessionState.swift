@@ -122,8 +122,13 @@ extension EvidenceStore {
         try saveSession(SessionState(id: id, owner: owner, sampleRate: sampleRate,
                                      startedAt: now, updatedAt: now, state: "starting",
                                      clockIdentity: clockIdentity, checkpointMonotonicNs: monotonicNow()))
-        try updateSession(id, owner: owner, state: "starting", capturedFrames: 0,
-                          eventType: "start", source: "user", reason: "capture_requested")
+        do {
+            try updateSession(id, owner: owner, state: "starting", capturedFrames: 0,
+                              eventType: "start", source: "user", reason: "capture_requested")
+        } catch {
+            try? recoverSessions()
+            throw error
+        }
     }
 
     func updateSession(_ id: String, owner: String, state: String, capturedFrames: Int,
