@@ -194,10 +194,67 @@ void main() {
       final replacement = sut.loadPage();
       await untilCalled(() => audioSyncManager.pendingUploads());
       stalePending.complete([]);
+      var completed = false;
+      final settled = deletion.then((_) => completed = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(completed, isFalse);
       currentPending.complete([]);
       await replacement;
-      await deletion;
+      await settled;
       expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('replacement can confirm deletion while old queue lookup hangs',
+        () async {
+      final stalePending = Completer<List<Map<String, String>>>();
+      final replacementStarted = Completer<void>();
+      var calls = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
+        if (++calls == 1) return stalePending.future;
+        replacementStarted.complete();
+        return Future.value([]);
+      });
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      final newer = sut.loadPage();
+      await replacementStarted.future;
+      await newer;
+
+      try {
+        await expectLater(
+            deletion.timeout(const Duration(milliseconds: 200)), completes);
+        expect(loadedTiles(sut.currentState), isEmpty);
+      } finally {
+        stalePending.complete([]);
+        await deletion.catchError((Object _) {});
+      }
+    });
+
+    test('failed queue read preserves previously shown pending upload tiles',
+        () async {
+      var reads = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) async {
+        if (++reads == 1) {
+          return [
+            {'taskId': 'pending', 'status': 'action_required'}
+          ];
+        }
+        throw StateError('queue unavailable');
+      });
+      await sut.loadPage();
+      expect(loadedTiles(sut.currentState).first.uploadStatus,
+          TileUploadStatus.actionRequired);
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+
+      await sut.loadPage();
+      final tiles = loadedTiles(sut.currentState);
+      expect(tiles, hasLength(1));
+      expect(tiles.first.uploadStatus, TileUploadStatus.actionRequired);
     });
 
     test('server list is published even if local pending lookup fails',

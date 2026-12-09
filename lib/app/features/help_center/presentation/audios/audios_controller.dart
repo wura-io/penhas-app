@@ -49,6 +49,9 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
   int _loadVersion = 0;
   Future<bool>? _latestReload;
+  Completer<void>? _superseded;
+  List<AudioPlayTileEntity> _lastPendingTiles = [];
+  bool _disposed = false;
 
   @observable
   ObservableFuture<Either<Failure, AudioModel>>? _fetchProgress;
@@ -96,11 +99,37 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   }
 
   @action
-  Future<void> loadPage() async => _reloadPage();
+  Future<void> loadPage() async {
+    final version = _loadVersion + 1;
+    try {
+      await _reloadPage();
+    } catch (_) {
+      if (!_disposed && version == _loadVersion) {
+        errorMessage = 'Não foi possível atualizar as gravações.';
+      }
+    }
+  }
 
   Future<bool> _reloadPage() {
+    final previous = _superseded;
+    _superseded = Completer<void>();
     final version = ++_loadVersion;
-    return _latestReload = _loadForVersion(version);
+    final result = _latestReload = _loadForVersion(version);
+    previous?.complete();
+    return result;
+  }
+
+  Future<bool> _awaitLatestReload() async {
+    final replaced = Object();
+    while (true) {
+      if (_disposed) return false;
+      final outcome = await Future.any<Object>([
+        _latestReload!.then<Object>((value) => value),
+        _superseded!.future.then<Object>((_) => replaced),
+      ]);
+      if (identical(outcome, replaced)) continue;
+      return outcome as bool;
+    }
   }
 
   Future<bool> _loadForVersion(int version) async {
@@ -109,15 +138,24 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       _fetchProgress = ObservableFuture(_audiosRepository.fetch());
 
       final Either<Failure, AudioModel> response = await _fetchProgress!;
-      if (version != _loadVersion) return _latestReload!;
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
       await response.fold(
         (failure) => handleLoadPageError(failure, version),
         (session) => handleLoadSession(session, version),
       );
-      if (version != _loadVersion) return _latestReload!;
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
       return response.isRight();
     } catch (_) {
-      if (version != _loadVersion) return _latestReload!;
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
       rethrow;
     }
   }
@@ -136,7 +174,8 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       },
       (session) async {
         try {
-          if (!await _reloadPage()) throw AudioDeleteRefreshFailure();
+          _reloadPage();
+          if (!await _awaitLatestReload()) throw AudioDeleteRefreshFailure();
         } catch (error) {
           if (error is AudioDeleteRefreshFailure) rethrow;
           throw AudioDeleteRefreshFailure(error);
@@ -169,12 +208,13 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   }
 
   void _refreshFromListener() {
-    unawaited(loadPage().catchError((Object _, StackTrace __) {
-      errorMessage = 'Não foi possível atualizar as gravações.';
-    }));
+    unawaited(loadPage());
   }
 
   void dispose() {
+    _disposed = true;
+    ++_loadVersion;
+    if (!(_superseded?.isCompleted ?? true)) _superseded!.complete();
     _taskSubscription?.cancel();
     _nativeSubscription?.cancel();
     _audioPlayer.dispose();
@@ -191,12 +231,14 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
       pending = await _audioSyncManager.pendingUploads();
     } catch (_) {
       if (version == _loadVersion) {
-        currentState = AudiosState.loaded(audios, session.message);
+        currentState = AudiosState.loaded(
+            [..._lastPendingTiles, ...audios], session.message);
       }
       rethrow;
     }
     if (version != _loadVersion) return;
     final optimisticTiles = pending.map(buildPendingTile).toList();
+    _lastPendingTiles = optimisticTiles;
 
     currentState = AudiosState.loaded(
       [...optimisticTiles, ...audios],
