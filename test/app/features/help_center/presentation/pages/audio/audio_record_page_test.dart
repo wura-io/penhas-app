@@ -28,7 +28,8 @@ void main() {
         .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
     updates.add(AudioActivity('00:15:00', 0, status: 'stopped'));
     await tester.pump();
-    expect(find.text('Salvo neste aparelho'), findsOneWidget);
+    expect(find.text('Salvo neste aparelho'), findsNothing);
+    expect(find.text('Confirmando salvamento'), findsOneWidget);
 
     await tester.tap(find.bySemanticsIdentifier('audio-stop'));
     await tester.pump();
