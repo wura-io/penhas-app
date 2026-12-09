@@ -15,6 +15,7 @@ void main() {
           home: Scaffold(
             body: SoundRecordWidget(
               audioActivity: AudioActivity('00:05:50', 0, status: status),
+              onPressed: () {},
             ),
           ),
         ),
@@ -80,7 +81,14 @@ void main() {
       await tester.tap(find.text('Parar gravação'));
     }
     expect(stops, 4);
-    await show(tester, 'stopped');
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SoundRecordWidget(
+          audioActivity: AudioActivity('00:05:50', 0, status: 'stopped'),
+          onPressed: () => stops++,
+        ),
+      ),
+    ));
     expect(find.byIcon(Icons.mic), findsOneWidget);
     expect(find.text('Parar gravação'), findsNothing);
     expect(
@@ -90,6 +98,8 @@ void main() {
             label: 'Fechar gravação',
             isButton: true,
             hasTapAction: true));
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    expect(stops, 5);
     handle.dispose();
   });
 
