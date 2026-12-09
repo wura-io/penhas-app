@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import br.com.penhas.evidence.core.CaptureSession
 import br.com.penhas.evidence.core.EvidenceStore
 import br.com.penhas.evidence.core.SignedJournal
+import br.com.penhas.evidence.core.appendCompletedRead
 import java.io.File
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -15,6 +16,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -76,10 +78,11 @@ class RecordingStopResultTest {
 
         NativeRuntime.stopRequested = true
         try {
-            val peak = appendCompletedRead(recording, shortArrayOf(120), 1, NativeRuntime.stopRequested)
+            val read = appendCompletedRead(recording, shortArrayOf(120), 1, NativeRuntime.stopRequested, first = true)
             recording.stop()
 
-            assertEquals(120, peak)
+            assertEquals(120, read.peak)
+            assertFalse(read.confirmStart)
             assertEquals(1, recording.snapshot().capturedFrames)
             assertEquals("stopped", recording.snapshot().state)
         } finally {
