@@ -173,16 +173,30 @@ final class NativeAudio {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               format.commonFormat == .pcmFormatFloat32 else { throw StoreError.invalid }
-        let capture = try CaptureSession(store: store, owner: credentials.owner, session: session,
+        let capture: CaptureSession
+        do {
+            capture = try CaptureSession(store: store, owner: credentials.owner, session: session,
                                          sampleRate: Int(format.sampleRate), chunkSeconds: chunkSeconds, maxSeconds: maxSeconds)
+        } catch {
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            throw error
+        }
         capture.onFinalized = { id in
             self.emit(["type": "chunkFinalized", "id": id])
             self.uploader?.reconcile()
         }
+        let initialState: [String: Any]
+        do {
+            initialState = try capture.snapshot().channelState
+        } catch {
+            try? capture.fail()
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            throw error
+        }
         self.capture = capture; self.engine = engine; self.startReply = reply
         generation = UUID()
         let currentGeneration = generation
-        emit(try capture.snapshot().channelState)
+        emit(initialState)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             guard let self else { return }
             guard self.slots.wait(timeout: .now()) == .success else {

@@ -119,6 +119,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
       throw StateError('Microphone permission was not granted');
     }
     _listen();
+    String? attemptedSession;
     try {
       final recovered = await _native.getState();
       if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
@@ -128,6 +129,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
       final (_, maximum) = await durations();
       final session = const Uuid().v4();
       _activeSession = session;
+      attemptedSession = session;
       await _native.start(
           session: session,
           chunkSeconds: 5,
@@ -136,9 +138,36 @@ class NativeAudioRecordServices extends AudioPermissionServices
           endpoint: identity.endpoint,
           token: identity.token);
     } catch (error, stack) {
-      _activeSession = null;
-      await _subscription?.cancel();
-      _subscription = null;
+      var captureStopped = attemptedSession == null;
+      if (attemptedSession != null) {
+        try {
+          final state = await _native.getState();
+          if (state['session'] != attemptedSession ||
+              !['recording', 'starting', 'paused', 'interrupted', 'resuming']
+                  .contains(state['state'])) {
+            captureStopped = true;
+          } else {
+            final terminal =
+                await _native.stopConfirmed(session: attemptedSession);
+            captureStopped = terminal['session'] == attemptedSession &&
+                terminal['state'] == 'stopped';
+          }
+        } catch (_) {
+          try {
+            final terminal =
+                await _native.stopConfirmed(session: attemptedSession);
+            captureStopped = terminal['session'] == attemptedSession &&
+                terminal['state'] == 'stopped';
+          } catch (_) {
+            // Retain the session for a later explicit stop if finalization failed.
+          }
+        }
+      }
+      if (captureStopped) {
+        if (_activeSession == attemptedSession) _activeSession = null;
+        await _subscription?.cancel();
+        _subscription = null;
+      }
       Error.throwWithStackTrace(error, stack);
     }
   }

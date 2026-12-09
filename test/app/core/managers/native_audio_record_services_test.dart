@@ -106,6 +106,41 @@ void main() {
     }
   });
 
+  test(
+      'partial native start failure finalizes its capture before forgetting it',
+      () async {
+    String? startedSession;
+    var reads = 0;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        return ++reads <= 2
+            ? {'state': 'idle'}
+            : {'state': 'recording', 'session': startedSession};
+      }
+      if (call.method == 'start') {
+        startedSession = (call.arguments as Map)['session'] as String;
+        throw PlatformException(
+            code: 'snapshot', message: 'session read failed');
+      }
+      if (call.method == 'stop') {
+        stops++;
+        expect((call.arguments as Map)['session'], startedSession);
+        return {'state': 'stopped', 'session': startedSession};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
+      expect(stops, 1);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
   for (final outcome in ['stopped', 'failed', 'different-session']) {
     test('stop confirms persisted $outcome for the active session', () async {
       messenger.setMockMethodCallHandler(events, (_) async => null);
