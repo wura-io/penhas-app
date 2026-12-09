@@ -38,10 +38,13 @@ class _GateNextConfiguration extends _Configuration {
 }
 
 class _GrantedRecorder extends NativeAudioRecordServices {
-  _GrantedRecorder({http.Client? client, IApiServerConfigure? configuration})
-      : super(
+  _GrantedRecorder({
+    http.Client? client,
+    IApiServerConfigure? configuration,
+    Future<(int, int)> Function()? durations,
+  }) : super(
             configuration: configuration ?? _Configuration(),
-            durations: () async => (30, 900),
+            durations: durations ?? (() async => (30, 900)),
             client: client);
 
   @override
@@ -460,6 +463,55 @@ void main() {
       if (!configuration.nextToken.isCompleted) {
         configuration.nextToken.complete('test-only');
       }
+      await recorder.dispose();
+    }
+  });
+
+  test('replayed stopped event cannot finalize a session still starting',
+      () async {
+    final listening = Completer<MockStreamHandlerEventSink>();
+    final durationsRequested = Completer<void>();
+    final releaseDurations = Completer<(int, int)>();
+    final eventChannel = EventChannel(events.name);
+    messenger.setMockStreamHandler(
+        eventChannel,
+        MockStreamHandler.inline(
+            onListen: (_, sink) => listening.complete(sink)));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    var starts = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        starts++;
+        return null;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(durations: () {
+      durationsRequested.complete();
+      return releaseDurations.future;
+    });
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    final starting = recorder.start();
+    try {
+      await durationsRequested.future;
+      final sink = await listening.future;
+      sink.success({
+        'type': 'state',
+        'state': 'stopped',
+        'session': 'previous-recording'
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(progress, isEmpty);
+      releaseDurations.complete((30, 900));
+      await starting;
+      expect(starts, 1);
+    } finally {
+      if (!releaseDurations.isCompleted) releaseDurations.complete((30, 900));
+      await starting;
+      await subscription.cancel();
       await recorder.dispose();
     }
   });

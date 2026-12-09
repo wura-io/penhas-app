@@ -204,6 +204,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
     if (event['type'] != 'progress' && event['type'] != 'state') return;
     final active = _activeSession;
     final session = event['session'] as String?;
+    if (active == null && event['state'] == 'stopped') return;
     if (active != null &&
         (session == null || active.toLowerCase() != session.toLowerCase())) {
       return;
