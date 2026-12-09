@@ -31,4 +31,16 @@ class RecordingStopResultTest {
         assertEquals("Recording finalization not confirmed",
             terminalStopError(mapOf("state" to "recording")))
     }
+
+    @Test fun previousStopReplyCannotFinishTheNextCapture() {
+        val replies = mutableListOf<String?>()
+        NativeRuntime.stopReplies.add { replies.add("A:$it") }
+        NativeRuntime.stopped("A failed")
+        NativeRuntime.stopReplies.add { replies.add("B:$it") }
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("A:A failed"), replies)
+        assertEquals(1, NativeRuntime.stopReplies.size)
+        NativeRuntime.stopReplies.clear()
+    }
 }

@@ -52,7 +52,9 @@ internal object NativeRuntime {
     }
     fun started(error: String? = null) { main.post { startReply?.invoke(error); startReply = null } }
     fun stopped(error: String? = null) {
-        main.post { stopReplies.toList().forEach { it(error) }; stopReplies.clear() }
+        val pending = stopReplies.toList()
+        stopReplies.clear()
+        main.post { pending.forEach { it(error) } }
     }
     fun controlCompleted(reply: (String?) -> Unit, error: String? = null) { main.post { reply(error) } }
 }
