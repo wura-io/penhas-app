@@ -122,6 +122,7 @@ class AudioPlayServices implements IAudioPlayServices {
           var installing = false;
           try {
             installing = true;
+            _staging.add(directory!);
             await _player.setFilePath(copy.path);
             _installedAudioId = audio.id;
             if (_disposed || loadGeneration != _loadGeneration) {
@@ -154,8 +155,18 @@ class AudioPlayServices implements IAudioPlayServices {
       } finally {
         final staged = directory;
         if (staged != null) {
-          _staging.remove(staged);
-          if (await staged.exists()) await staged.delete(recursive: true);
+          try {
+            if (await staged.exists()) await staged.delete(recursive: true);
+            _staging.remove(staged);
+          } catch (error, stack) {
+            // The player or dispose may still be releasing this copy.
+            if (await staged.exists()) {
+              _staging.add(staged);
+              logError(error, stack);
+            } else {
+              _staging.remove(staged);
+            }
+          }
         }
       }
     });
@@ -247,8 +258,16 @@ class AudioPlayServices implements IAudioPlayServices {
 
   Future<void> _clearStaging() async {
     for (final directory in _staging.toList()) {
-      if (await directory.exists()) await directory.delete(recursive: true);
-      _staging.remove(directory);
+      try {
+        if (await directory.exists()) await directory.delete(recursive: true);
+        _staging.remove(directory);
+      } catch (error, stack) {
+        if (await directory.exists()) {
+          logError(error, stack);
+        } else {
+          _staging.remove(directory);
+        }
+      }
     }
   }
 
@@ -259,8 +278,10 @@ class AudioPlayServices implements IAudioPlayServices {
     ++_loadGeneration;
     ++_generation;
     _onFinished = null;
-    await _nativeTail;
-    await _player.dispose();
-    await _clearStaging();
+    try {
+      await Future.wait([_nativeTail, Future<void>.sync(_player.dispose)]);
+    } finally {
+      await _clearStaging();
+    }
   }
 }

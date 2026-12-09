@@ -87,6 +87,78 @@ void main() {
     expect(finished, 1);
   });
 
+  test('obsolete B stop cannot clear C completion callback', () async {
+    AudioEntity recording(String id) => AudioEntity(
+        id: id,
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final second = recording('B');
+    final third = recording('C');
+    when(() => sync.cache(second)).thenAnswer((_) async => right(cached));
+    when(() => sync.cache(third)).thenAnswer((_) async => right(cached));
+    final stoppingB = Completer<void>();
+    final releaseB = Completer<void>();
+    var stopCount = 0;
+    when(() => nativePlayer.stop()).thenAnswer((_) {
+      if (++stopCount == 2) {
+        stoppingB.complete();
+        return releaseB.future;
+      }
+      return Future.value();
+    });
+    final playbackC = Completer<void>();
+    var playCount = 0;
+    when(() => nativePlayer.play()).thenAnswer(
+        (_) => ++playCount == 1 ? completion.future : playbackC.future);
+    await player.start(audio);
+
+    final loadingB = player.start(second);
+    await stoppingB.future.timeout(const Duration(seconds: 1));
+    final pausingA = player.pause();
+    var finishedC = 0;
+    final loadingC = player.start(third, onFinished: () => finishedC++);
+    releaseB.complete();
+    await expectLater(pausingA, throwsA(isA<PlaybackSourceLostFailure>()));
+    expect((await loadingB).isLeft(), isTrue);
+    expect((await loadingC).isRight(), isTrue);
+    playbackC.complete();
+    await Future<void>.delayed(Duration.zero);
+
+    expect(finishedC, 1);
+  });
+
+  test('dispose interrupts an unresolved native source installation', () async {
+    final installing = Completer<Duration?>();
+    final started = Completer<void>();
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
+      started.complete();
+      return installing.future;
+    });
+    when(() => nativePlayer.dispose()).thenAnswer((_) async {
+      if (!installing.isCompleted) {
+        installing.completeError(StateError('interrupted by disposal'));
+      }
+    });
+
+    final loading = player.start(audio);
+    await started.future.timeout(const Duration(seconds: 1));
+    final disposing = player.dispose();
+    try {
+      await expectLater(
+          disposing.timeout(const Duration(milliseconds: 200)), completes);
+    } finally {
+      if (!installing.isCompleted) {
+        installing.completeError(StateError('interrupted during test cleanup'));
+      }
+      await disposing;
+    }
+    expect((await loading).isLeft(), isTrue);
+    verify(() => nativePlayer.dispose()).called(1);
+  });
+
   test('failed pause leaves the natural completion callback active', () async {
     var finished = 0;
     await player.start(audio, onFinished: () => finished++);
