@@ -96,6 +96,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   String? _activeSession;
   Completer<String?>? _startSessionReady;
   Future<void>? _starting;
+  bool _disposed = false;
 
   @override
   Stream<AudioActivity> get onProgress => _progress.stream;
@@ -104,6 +105,9 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> start() {
+    if (_disposed) {
+      return Future.error(StateError('Recording service disposed'));
+    }
     final pending = _starting;
     if (pending != null) return pending;
     final ready = Completer<String?>();
@@ -124,6 +128,16 @@ class NativeAudioRecordServices extends AudioPermissionServices
     final identity = await _recordingIdentity(configuration,
         client: client, allowNetwork: false);
     final current = await _native.getState();
+    if (_disposed) {
+      if (['recording', 'starting', 'interrupted', 'resuming', 'paused']
+          .contains(current['state'])) {
+        final session = current['session'] as String?;
+        if (session != null) {
+          await _native.stopConfirmed(session: session);
+        }
+      }
+      throw StateError('Recording service disposed');
+    }
     if (['recording', 'starting', 'interrupted', 'resuming', 'paused']
         .contains(current['state'])) {
       _listen();
@@ -133,6 +147,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
       return;
     }
     final permission = await requestPermission();
+    if (_disposed) throw StateError('Recording service disposed');
     if (!permission.maybeWhen(granted: () => true, orElse: () => false)) {
       throw StateError('Microphone permission was not granted');
     }
@@ -145,6 +160,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
         _onEvent(recovered);
       }
       final (_, maximum) = await durations();
+      if (_disposed) throw StateError('Recording service disposed');
       final session = const Uuid().v4();
       _activeSession = session;
       attemptedSession = session;
@@ -199,6 +215,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   }
 
   void _onEvent(Map<String, dynamic> event) {
+    if (_disposed) return;
     if (event['type'] != 'progress' && event['type'] != 'state') return;
     final active = _activeSession;
     final session = event['session'] as String?;
@@ -248,6 +265,21 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    final session = _activeSession;
+    if (session != null) {
+      try {
+        await _native.stopConfirmed(session: session);
+        if (_activeSession == session) _activeSession = null;
+      } catch (_) {
+        final state = await _native.getState();
+        if (state['session'] == session &&
+            ['recording', 'starting', 'paused', 'interrupted', 'resuming']
+                .contains(state['state'])) {
+          rethrow;
+        }
+      }
+    }
     await _subscription?.cancel();
     _subscription = null;
     await _progress.close();
