@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'package:crypto/crypto.dart';
 import 'package:http/http.dart' as http;
@@ -146,6 +147,44 @@ void main() {
       await recorder.start();
       await recorder.stop();
       expect(stateReads, 2);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('late confirmation of A does not discard a newly started B', () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    final sessions = <String>[];
+    final firstStopRequested = Completer<void>();
+    final firstStop = Completer<Map<String, dynamic>>();
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        sessions.add((call.arguments as Map)['session'] as String);
+        return null;
+      }
+      if (call.method == 'stop') {
+        final session = (call.arguments as Map)['session'] as String;
+        if (session == sessions.first) {
+          firstStopRequested.complete();
+          return firstStop.future;
+        }
+        expect(session, sessions.last);
+        return {'session': session, 'state': 'stopped'};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      final endingA = recorder.stop();
+      await firstStopRequested.future;
+      await recorder.start();
+      expect(sessions, hasLength(2));
+      firstStop.complete({'session': sessions.first, 'state': 'stopped'});
+      await endingA;
+      await recorder.stop();
     } finally {
       await recorder.dispose();
     }
