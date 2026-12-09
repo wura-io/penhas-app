@@ -79,6 +79,9 @@ void main() {
     await tester.pump();
     expect(find.text('Salvo neste aparelho'), findsNothing);
     expect(find.text('Salvamento não confirmado'), findsOneWidget);
+    updates.addError(StateError('native event failed'));
+    await tester.pump();
+    expect(find.text('Salvamento não confirmado'), findsOneWidget);
     expect(
         find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
     expect(find.textContaining('Não foi possível confirmar o salvamento'),

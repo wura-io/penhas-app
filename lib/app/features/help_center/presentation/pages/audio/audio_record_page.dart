@@ -84,7 +84,11 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       });
     }, onError: (_) {
       if (!mounted) return;
-      setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
+      setState(() => _audioActivity = AudioActivity(
+          _audioActivity?.time ?? '', 0,
+          status: _stopFailed ? 'unconfirmed' : 'error',
+          recoveryWarnings:
+              _audioActivity?.recoveryWarnings ?? const <String>[]));
     });
   }
 
