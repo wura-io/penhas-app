@@ -106,11 +106,15 @@ class AppConfiguration extends ChangeNotifier
     if (sessionTransitionPending) return false;
     var applied = false;
     await _serializeSession(() async {
-      if (revision != _sessionRevision ||
-          await _storage.get(_cleanupPendingKey) != null ||
-          revision != _sessionRevision) {
+      if (revision != _sessionRevision) return;
+      String? marker;
+      try {
+        marker = await _storage.get(_cleanupPendingKey);
+      } catch (error, stack) {
+        logError(error, stack);
         return;
       }
+      if (marker != null || revision != _sessionRevision) return;
       await action();
       applied = revision == _sessionRevision;
     });

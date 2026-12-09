@@ -138,6 +138,32 @@ void main() {
       expect(storage.data['br.com.penhas.userProfile'], isNull);
     });
 
+    test('unreadable marker after a successful response cannot persist data',
+        () async {
+      final model = AppStateModel.fromJson(
+          await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
+      final response = Completer<Either<Failure, AppStateEntity>>();
+      when(() => appStateRepository.check()).thenAnswer((_) => response.future);
+      final storage = _UnreadableMarkerStorage();
+      final configuration = AppConfiguration(storage: storage);
+      final useCase = AppStateUseCase(
+        appStateRepository: appStateRepository,
+        userProfileStore: UserProfileStore(storage: storage),
+        appConfiguration: configuration,
+        appModulesServices: appModulesServices,
+        analytics: analytics,
+      );
+
+      final pending = useCase.check();
+      await untilCalled(() => appStateRepository.check());
+      storage.failNextMarkerRead = true;
+      response.complete(right(model));
+
+      expect((await pending).isLeft(), isTrue);
+      expect(storage.data['br.com.penhas.userProfile'], isNull);
+      verifyNever(() => appModulesServices.save(model.modules));
+    });
+
     test('a check started during logout cannot persist after logout finishes',
         () async {
       final model = AppStateModel.fromJson(
@@ -317,6 +343,19 @@ class _MemoryStorage implements ILocalStorage {
 
   @override
   Future<void> delete(String key) async => data.remove(key);
+}
+
+class _UnreadableMarkerStorage extends _MemoryStorage {
+  bool failNextMarkerRead = false;
+
+  @override
+  Future<String?> get(String key) async {
+    if (key == 'br.com.penhas.logoutCleanupPending' && failNextMarkerRead) {
+      failNextMarkerRead = false;
+      throw StateError('secure storage temporarily unavailable');
+    }
+    return super.get(key);
+  }
 }
 
 class _BlockingProfileStore extends UserProfileStore {
