@@ -60,6 +60,35 @@ void main() {
       });
     }
 
+    test('invalid compact capture date falls back to the legacy time',
+        () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = '20200832T17:20:00Z';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:23:06Z').toLocal());
+    });
+
+    test('invalid offset minutes cannot shift a capture time', () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = '2020-08-15T17:20:00-0399';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:23:06Z').toLocal());
+    });
+
+    test('compact time with explicit offset remains supported', () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = '2020-08-15T172000-03:00';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt,
+          DateTime.parse('2020-08-15T17:20:00-03:00').toLocal());
+    });
+
     for (final input in ['7', 'not-an-integer']) {
       test('optional recording number $input does not reject the audio list',
           () async {

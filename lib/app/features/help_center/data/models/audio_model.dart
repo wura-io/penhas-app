@@ -61,25 +61,36 @@ class _AudioModelParseData {
   }
 
   static DateTime? parseDate(String date) {
-    final calendar = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[Tt ]').firstMatch(date);
-    if (calendar != null) {
-      final year = int.parse(calendar[1]!);
-      final month = int.parse(calendar[2]!);
-      final day = int.parse(calendar[3]!);
-      final checked = DateTime.utc(year, month, day);
-      if (checked.year != year ||
-          checked.month != month ||
-          checked.day != day) {
-        return null;
-      }
+    final timestamp = RegExp(
+      r'^(\d{4})(?:-(\d{2})-(\d{2})|(\d{2})(\d{2}))[Tt ](\d{2}):?(\d{2})(?::?(\d{2}))?(?:[.,](\d+))?(Z|[+-]\d{2}(?::?\d{2})?)?$',
+      caseSensitive: false,
+    ).firstMatch(date);
+    if (timestamp == null) return null;
+    final year = int.parse(timestamp[1]!);
+    final month = int.parse(timestamp[2] ?? timestamp[4]!);
+    final day = int.parse(timestamp[3] ?? timestamp[5]!);
+    final checked = DateTime.utc(year, month, day);
+    if (checked.year != year ||
+        checked.month != month ||
+        checked.day != day ||
+        int.parse(timestamp[6]!) > 23 ||
+        int.parse(timestamp[7]!) > 59 ||
+        (timestamp[8] != null && int.parse(timestamp[8]!) > 59)) {
+      return null;
     }
     String utcDate = date;
-    final offset = RegExp(r'([+-])(\d{2})(?::?(\d{2}))?$').firstMatch(date);
-    if (offset != null && RegExp(r'[Tt ]\d{2}:\d{2}').hasMatch(date)) {
+    final zone = timestamp[10];
+    if (zone != null && zone.toUpperCase() != 'Z') {
+      final offset = RegExp(r'^([+-])(\d{2})(?::?(\d{2}))?$').firstMatch(zone)!;
+      if (int.parse(offset[2]!) > 23 || int.parse(offset[3] ?? '00') > 59) {
+        return null;
+      }
       utcDate =
-          '${date.substring(0, offset.start)}${offset[1]}${offset[2]}:${offset[3] ?? '00'}';
-    } else if (!utcDate.toUpperCase().endsWith('Z')) {
+          '${date.substring(0, date.length - zone.length)}${offset[1]}${offset[2]}:${offset[3] ?? '00'}';
+    } else if (zone == null) {
       utcDate = '${utcDate}Z';
+    } else if (zone != 'Z') {
+      utcDate = '${date.substring(0, date.length - 1)}Z';
     }
     try {
       return DateTime.parse(utcDate).toLocal();
