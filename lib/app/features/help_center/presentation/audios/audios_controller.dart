@@ -61,6 +61,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @observable
   String? errorMessage = '';
+  String? lastAudioErrorId;
 
   @observable
   AudiosState currentState = const AudiosState.initial();
@@ -107,6 +108,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       await _awaitLatestReload();
     } catch (_) {
       if (!_disposed && version == _loadVersion) {
+        lastAudioErrorId = null;
         errorMessage = 'Não foi possível atualizar as gravações.';
       }
     }
@@ -145,6 +147,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   Future<bool> _loadForVersion(int version) async {
     try {
+      lastAudioErrorId = null;
       errorMessage = '';
       _fetchProgress = ObservableFuture(_audiosRepository.fetch());
 
@@ -173,6 +176,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @action
   Future<void> delete(AudioEntity audio) async {
+    lastAudioErrorId = null;
     errorMessage = '';
     _updateProgress = ObservableFuture(_audiosRepository.delete(audio));
 
@@ -271,13 +275,18 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   }
 
   Future<void> requestAudio(AudioEntity audio) async {
+    lastAudioErrorId = null;
     errorMessage = '';
+    void reportFailure(Failure failure) {
+      lastAudioErrorId = audio.id;
+      errorMessage = mapFailureMessage(failure);
+    }
 
     final bool isRequestRequired = !audio.canPlay && !audio.isRequested;
     if (isRequestRequired) {
       final request = await _audiosRepository.requestAccess(audio);
       request.fold(
-        (failure) => errorMessage = mapFailureMessage(failure),
+        reportFailure,
         (session) =>
             actionSheetState = AudioTileAction.notice(session.message!),
       );
@@ -287,7 +296,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
         onFinished: () => playingAudioState = const AudioPlaying.none(),
       );
       playingAudio.fold(
-        (failure) => errorMessage = mapFailureMessage(failure),
+        reportFailure,
         (r) => playingAudioState = AudioPlaying.playing(r),
       );
     }
@@ -362,6 +371,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
           await PenhasNativeAudio().retry();
           await loadPage();
         } catch (_) {
+          lastAudioErrorId = null;
           errorMessage = 'Não foi possível retomar o envio.';
         }
       },

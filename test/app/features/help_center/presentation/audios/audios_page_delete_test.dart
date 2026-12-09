@@ -152,6 +152,78 @@ void main() {
         find.ancestor(
             of: find.text(message), matching: find.byType(BottomSheet)),
         findsOneWidget);
+    final semantics = tester.ensureSemantics();
+    expect(
+        tester.getSemantics(find.bySemanticsIdentifier('audio-options-error')),
+        matchesSemantics(
+            identifier: 'audio-options-error',
+            label: message,
+            isLiveRegion: true));
+    semantics.dispose();
+
+    await controller.loadPage();
+    await tester.pumpAndSettle();
+    expect(
+        find.ancestor(
+            of: find.text(message), matching: find.byType(BottomSheet)),
+        findsOneWidget);
+  });
+
+  testWidgets('options remain scrollable with playback error on a short screen',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 240);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    final playback = Completer<Either<Failure, AudioEntity>>();
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) => playback.future);
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    playback.complete(left(ServerFailure()));
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+    final sheetScroll = find.descendant(
+        of: find.byType(BottomSheet), matching: find.byType(Scrollable));
+    expect(sheetScroll, findsOneWidget);
+    await tester.drag(sheetScroll, const Offset(0, -220));
+    await tester.pumpAndSettle();
+    expect(tester.getBottomLeft(find.text('Apagar').last).dy, lessThan(240));
+  });
+
+  testWidgets('options for another recording do not repeat an old play error',
+      (tester) async {
+    recordings.add(AudioEntity(
+      id: 'other-recording',
+      audioDuration: '0m10s',
+      createdAt: DateTime(2026, 12, 8, 14, 45),
+      canPlay: true,
+      isRequested: false,
+      isRequestGranted: false,
+    ));
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) async => left(ServerFailure()));
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.byTooltip('Ouvir áudio').first);
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mais opções').last);
+    await tester.pumpAndSettle();
+
+    const message =
+        'O servidor está com problema neste momento, tente novamente.';
+    expect(
+        find.ancestor(
+            of: find.text(message), matching: find.byType(BottomSheet)),
+        findsNothing);
   });
 
   testWidgets('deleted on server but refresh failed shows an accurate warning',
