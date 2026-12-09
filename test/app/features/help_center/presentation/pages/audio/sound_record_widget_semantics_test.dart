@@ -13,6 +13,7 @@ void main() {
           home: Scaffold(
             body: SoundRecordWidget(
               audioActivity: AudioActivity('00:05:50', 0, status: status),
+              onPressed: () {},
             ),
           ),
         ),

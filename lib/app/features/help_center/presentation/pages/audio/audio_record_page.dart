@@ -155,7 +155,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
                 padding: const EdgeInsets.symmetric(vertical: 40),
                 child: SoundRecordWidget(
                   audioActivity: _audioActivity,
-                  onPressed: () => _stopRecording(),
+                  onPressed: _stopFailed ? null : _stopRecording,
                 ),
               ),
               AudioRecordControls(activity: _audioActivity),

@@ -76,15 +76,15 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
             identifier: 'audio-stop',
             label:
                 status == 'recording' ? 'Encerrar gravação' : 'Fechar gravação',
-            button: true,
+            button: widget.onPressed != null,
             // The tap lives here, and InkWell is kept out of the semantics tree:
             // its own node would absorb the duration/state children and the
             // `e2e/maestro` flows would only see this label.
-            onTap: () => widget.onPressed?.call(),
+            onTap: widget.onPressed,
             explicitChildNodes: true,
             child: InkWell(
               excludeFromSemantics: true,
-              onTap: () => widget.onPressed?.call(),
+              onTap: widget.onPressed,
               child: Ink(
                 width: 200,
                 height: 200,

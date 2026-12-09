@@ -219,10 +219,14 @@ void main() {
     expect(
         find.bySemanticsIdentifier('audio-recovery-warning'), findsOneWidget);
     expect(find.text('Fechar sem confirmar salvamento'), findsOneWidget);
+    verify(() => controller.stopAudioRecord()).called(1);
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    verifyNever(() => navigator.pop(false));
+    verifyNever(() => controller.stopAudioRecord());
     await tester.tap(find.text('Fechar sem confirmar salvamento'));
     await tester.pump();
     verify(() => navigator.pop(false)).called(1);
-    verify(() => controller.stopAudioRecord()).called(1);
   });
 
   testWidgets('paused guidance fits the full page at 200 percent text scale',
