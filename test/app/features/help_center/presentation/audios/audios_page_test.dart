@@ -1,7 +1,12 @@
+import 'package:dartz/dartz.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/managers/audio_play_services.dart';
+import 'package:penhas/app/core/managers/audio_sync_manager.dart';
+import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
+import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_play_tile_entity.dart';
 import 'package:penhas/app/features/help_center/domain/states/audios_state.dart';
@@ -16,6 +21,7 @@ void main() {
     // GlobalMaterialLocalizations loads at runtime but the bare MaterialApp in
     // these tests does not — initialize it explicitly.
     await initializeDateFormatting('pt_BR');
+    registerFallbackValue(_Audio());
 
     mockController = _MockAudiosController();
     when(() => mockController.loadPage()).thenAnswer((_) => Future.value());
@@ -87,6 +93,52 @@ void main() {
     expect(audioDescriptionWidget, findsOneWidget);
   });
 
+  testWidgets('refreshed metadata keeps the active recording marked playing',
+      (tester) async {
+    final repository = _Repository();
+    final player = _Player();
+    final sync = _Sync();
+    var recording = AudioEntity(
+      id: 'session',
+      audioDuration: '1m',
+      createdAt: DateTime(2026),
+      canPlay: true,
+      isRequested: false,
+      isRequestGranted: false,
+    );
+    when(() => repository.fetch()).thenAnswer((_) async =>
+        right(AudioModel(audioList: [recording], message: 'Gravações')));
+    when(() => sync.pendingUploads())
+        .thenAnswer((_) async => <Map<String, String>>[]);
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) async => right(recording));
+    when(() => player.dispose()).thenAnswer((_) async {});
+    final controller = _Controller(
+      audiosRepository: repository,
+      audioPlayServices: player,
+      audioSyncManager: sync,
+    );
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
+    expect(find.byTooltip('Pausar áudio'), findsOneWidget);
+
+    recording = AudioEntity(
+      id: 'session',
+      audioDuration: '2m',
+      createdAt: DateTime(2026),
+      canPlay: true,
+      isRequested: false,
+      isRequestGranted: false,
+    );
+    await controller.loadPage();
+    await tester.pump();
+    expect(find.text('2m'), findsOneWidget);
+    expect(find.byTooltip('Pausar áudio'), findsOneWidget);
+  });
+
   testWidgets('Audios Page With State Error', (tester) async {
     // arrange
     const messageError = 'Message error';
@@ -110,3 +162,22 @@ void main() {
 }
 
 class _MockAudiosController extends Mock implements AudiosController {}
+
+class _Repository extends Mock implements IAudiosRepository {}
+
+class _Player extends Mock implements IAudioPlayServices {}
+
+class _Sync extends Mock implements IAudioSyncManager {}
+
+class _Audio extends Fake implements AudioEntity {}
+
+class _Controller extends AudiosController {
+  _Controller({
+    required super.audiosRepository,
+    required super.audioPlayServices,
+    required super.audioSyncManager,
+  });
+
+  @override
+  void initUpdatesListener() {}
+}

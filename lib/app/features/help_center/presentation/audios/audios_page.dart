@@ -161,7 +161,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       List<AudioPlayTileEntity> tiles) {
     return tiles.map(
       (audio) {
-        final isPlaying = audio.audio == _playingAudio;
+        final isPlaying =
+            audio.audio.id != null && audio.audio.id == _playingAudio?.id;
         final backgroundColor = _selectingAudioMenu == audio.audio
             ? DesignSystemColors.blueyGrey
             : Colors.transparent;
