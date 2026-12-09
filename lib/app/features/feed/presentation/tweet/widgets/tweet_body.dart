@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
 import 'package:flutter_modular/flutter_modular.dart';
+import 'package:http/http.dart' as http;
 
 import '../../../../../core/network/api_server_configure.dart';
 import '../../../../../shared/design_system/text_styles.dart';
@@ -18,12 +19,14 @@ class TweetBody extends StatelessWidget {
     required this.badges,
     this.mediaUrls = const [],
     this.configuration,
+    this.mediaClient,
   }) : bodyContent = content;
 
   final String? bodyContent;
   final List<TweetBadgeEntity> badges;
   final List<String> mediaUrls;
   final IApiServerConfigure? configuration;
+  final http.Client? mediaClient;
 
   @override
   Widget build(BuildContext context) {
@@ -61,6 +64,7 @@ class TweetBody extends StatelessWidget {
               mediaUrls: mediaUrls,
               configuration:
                   configuration ?? Modular.get<IApiServerConfigure>(),
+              client: mediaClient,
             ),
         ],
       ),

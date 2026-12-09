@@ -19,6 +19,7 @@ class TweetModel extends TweetEntity {
       required super.badges});
 
   factory TweetModel.fromJson(Map<String, dynamic> jsonData) {
+    final media = jsonData['media'];
     final meta = jsonData['meta'] as Map<String, dynamic>;
     final tweetMeta = TweetMeta(
       liked: meta['liked'] == 1,
@@ -49,7 +50,7 @@ class TweetModel extends TweetEntity {
       meta: tweetMeta,
       parentId: meta['parent_id'],
       lastReply: lastReply,
-      mediaUrls: (jsonData['media'] as List<dynamic>? ?? const [])
+      mediaUrls: (media is List ? media : const [])
           .whereType<Map<String, dynamic>>()
           .map((entry) => entry['sd'])
           .whereType<String>()

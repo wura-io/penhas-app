@@ -18,9 +18,9 @@ class TweetEntity extends TweetTiles {
     required this.meta,
     this.parentId,
     this.lastReply = const [],
-    this.mediaUrls = const [],
+    List<String> mediaUrls = const [],
     required this.badges,
-  });
+  }) : mediaUrls = List<String>.unmodifiable(mediaUrls);
 
   final String id;
   final String? parentId;

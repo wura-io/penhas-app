@@ -7,6 +7,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:penhas/app/core/data/authorization_status.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
+import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/storage/i_local_storage.dart';
 import 'package:penhas/app/features/appstate/domain/entities/app_state_entity.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
@@ -166,6 +167,9 @@ void main() {
       () async {
         // arrange
         const token = 'api token to be saved';
+        var sessionChanges = 0;
+        ApiServerConfigure(appConfiguration: appConfiguration)
+            .addListener(() => sessionChanges++);
         TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
             .setMockMethodCallHandler(
                 const MethodChannel('penhas/evidence'), (_) async => null);
@@ -186,6 +190,7 @@ void main() {
 
         // assert
         verify(() => localStorage.put(apiTokenKey, token)).called(1);
+        expect(sessionChanges, 1);
       },
     );
 

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_background_service/flutter_background_service.dart';
 import 'package:hive_flutter/hive_flutter.dart';
 import 'package:path_provider/path_provider.dart';
@@ -40,7 +41,7 @@ abstract class IAppConfiguration {
   Future<AppStateModeEntity> get appMode;
 }
 
-class AppConfiguration implements IAppConfiguration {
+class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   AppConfiguration({
     String apiBaseUrl = _apiBaseUrl,
     required ILocalStorage storage,
@@ -94,6 +95,7 @@ class AppConfiguration implements IAppConfiguration {
       await _storage.delete(_offlineHash);
     }
     await _storage.put(_tokenKey, token);
+    notifyListeners();
     if (token != null && token.isNotEmpty) {
       // Prepare while login has connectivity, rather than when capture starts.
       // Inactive/restricted accounts can still log in; capture reports missing
@@ -122,6 +124,7 @@ class AppConfiguration implements IAppConfiguration {
       _storage.delete(_offlineHash),
       _hive.deleteFromDisk(),
     ]);
+    notifyListeners();
     _flutterBackgroundService.invoke('stopService');
 
     await _clearUserData();

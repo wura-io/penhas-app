@@ -1,4 +1,5 @@
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:platform/platform.dart';
 
@@ -10,7 +11,7 @@ abstract class IApiServerConfigure {
   Future<String> get userAgent;
 }
 
-class ApiServerConfigure implements IApiServerConfigure {
+class ApiServerConfigure implements IApiServerConfigure, Listenable {
   ApiServerConfigure({
     required IAppConfiguration appConfiguration,
     Platform? platform,
@@ -28,6 +29,18 @@ class ApiServerConfigure implements IApiServerConfigure {
 
   @override
   Future<String?> get apiToken => _appConfiguration.apiToken;
+
+  @override
+  void addListener(VoidCallback listener) {
+    final app = _appConfiguration;
+    if (app is Listenable) (app as Listenable).addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    final app = _appConfiguration;
+    if (app is Listenable) (app as Listenable).removeListener(listener);
+  }
 
   @override
   Future<String> get userAgent => _userAgent();

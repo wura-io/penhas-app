@@ -8,6 +8,9 @@ import 'package:penhas/app/features/feed/domain/entities/tweet_session_entity.da
 import 'package:penhas/app/features/feed/domain/repositories/i_tweet_repositories.dart';
 import 'package:penhas/app/features/feed/domain/usecases/feed_use_cases.dart';
 import 'package:penhas/app/features/feed/domain/usecases/tweet_filter_preference.dart';
+import 'package:penhas/app/features/feed/data/models/tweet_model.dart';
+
+import '../../../../../utils/json_util.dart';
 
 class MockTweetRepository extends Mock implements ITweetRepository {}
 
@@ -130,6 +133,46 @@ void main() {
         final received = await sut.like(tweetEntity1);
         // assert
         expect(received, expected);
+      });
+
+      test('liking a post retains media returned by the timeline API',
+          () async {
+        final json =
+            await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+        final post =
+            (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+        post['media'] = [
+          {
+            'sd':
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+          }
+        ];
+        final before = TweetModel.fromJson(post);
+        final after = TweetModel.fromJson({
+          ...post,
+          'qtde_likes': before.totalLikes + 1,
+          'meta': {...(post['meta'] as Map<String, dynamic>), 'liked': 1},
+        });
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+        );
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  nextPage: null,
+                  hasMore: true,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets: [before],
+                )));
+        when(() => repository.like(option: any(named: 'option')))
+            .thenAnswer((_) async => right(after));
+
+        await sut.fetchOldestTweet();
+        final result = await sut.like(before);
+        final updated = result.fold((_) => fail('Like failed'),
+            (cache) => cache.tweets.single as TweetEntity);
+        expect(updated.totalLikes, before.totalLikes + 1);
+        expect(updated.mediaUrls, before.mediaUrls);
       });
 
       test('sub tweet should get updated cache', () async {
