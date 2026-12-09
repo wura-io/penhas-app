@@ -47,12 +47,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   AudioEntity? _playingAudio;
   AudioEntity? _selectingAudioMenu;
   bool _deleting = false;
-  bool get _isVisible {
-    if (!mounted) return false;
-    final route = ModalRoute.of(context);
-    return route?.isCurrent == true ||
-        (route?.isActive == true && _selectingAudioMenu != null);
-  }
+  bool get _isVisible =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
   @override
   void initState() {
@@ -188,7 +184,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
 
   ReactionDisposer _showErrorMessage() {
     return reaction((_) => controller.errorMessage, (String? message) {
-      if (!_isVisible) return;
+      if (!_isVisible || _selectingAudioMenu != null) return;
       showSnackBar(scaffoldKey: _scaffoldKey, message: message);
     });
   }
@@ -320,7 +316,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
     await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) {
+      builder: (context) => Observer(builder: (context) {
+        final error = controller.errorMessage;
         return Container(
           padding: const EdgeInsets.only(top: 5),
           decoration: const BoxDecoration(
@@ -330,10 +327,17 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
               topRight: Radius.circular(20),
             ),
           ),
-          height: 160,
+          height: error?.isNotEmpty == true ? 220 : 160,
           child: Column(
             children: <Widget>[
               _buildDivider(),
+              if (error?.isNotEmpty == true)
+                Padding(
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                  child: Text(error!,
+                      maxLines: 2, overflow: TextOverflow.ellipsis),
+                ),
               if (audio.id != null)
                 ListTile(
                   leading: const Icon(Icons.ios_share),
@@ -362,7 +366,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
             ],
           ),
         );
-      },
+      }),
     ).whenComplete(() {
       if (!mounted) return;
       setState(() => _selectingAudioMenu = null);

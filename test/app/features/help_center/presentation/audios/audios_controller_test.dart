@@ -14,6 +14,7 @@ import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
 import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_play_tile_entity.dart';
+import 'package:penhas/app/features/help_center/domain/states/audio_tile_action.dart';
 import 'package:penhas/app/features/help_center/domain/states/audios_state.dart';
 import 'package:penhas/app/features/help_center/presentation/audios/audios_controller.dart';
 
@@ -89,6 +90,21 @@ void main() {
       // assert
       verify(() => audiosRepository.delete(audioReference)).called(1);
       verify(() => audiosRepository.fetch()).called(1);
+    });
+
+    test('opening options notifies MobX observers with default write policy',
+        () async {
+      final changes = <AudioTileAction>[];
+      final dispose = mobx.reaction<AudioTileAction>(
+          (_) => sut.actionSheetState, changes.add);
+      addTearDown(dispose);
+
+      await sut.loadPage();
+      final tile = loadedTiles(sut.currentState).first;
+      tile.onActionSheet(tile.audio);
+      await Future<void>.delayed(Duration.zero);
+
+      expect(changes, [AudioTileAction.actionSheet(tile.audio)]);
     });
 
     test('delete waits for the refreshed list before completing', () async {

@@ -4,7 +4,6 @@ import 'package:dartz/dartz.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
-import 'package:mobx/mobx.dart' as mobx;
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/entities/valid_fiel.dart';
 import 'package:penhas/app/core/error/failures.dart';
@@ -37,6 +36,7 @@ class _Controller extends AudiosController {
 
 void main() {
   late _Repository repository;
+  late _Player player;
   late _Controller controller;
   late List<AudioEntity> recordings;
   late bool failDelete;
@@ -72,7 +72,7 @@ void main() {
     final sync = _Sync();
     when(() => sync.pendingUploads())
         .thenAnswer((_) async => <Map<String, String>>[]);
-    final player = _Player();
+    player = _Player();
     when(() => player.dispose()).thenAnswer((_) async {});
     controller = _Controller(
       audiosRepository: repository,
@@ -131,18 +131,27 @@ void main() {
 
   testWidgets('playback error is shown while the options sheet is open',
       (tester) async {
+    final playback = Completer<Either<Failure, AudioEntity>>();
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) => playback.future);
     await tester
         .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
     await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
     await tester.tap(find.byTooltip('Mais opções'));
     await tester.pumpAndSettle();
     expect(find.text('Exportar evidências'), findsOneWidget);
 
-    mobx.runInAction(
-        () => controller.errorMessage = 'Não foi possível reproduzir o áudio.');
-    await tester.pump();
+    playback.complete(left(ServerFailure()));
+    await tester.pumpAndSettle();
 
-    expect(find.text('Não foi possível reproduzir o áudio.'), findsOneWidget);
+    const message =
+        'O servidor está com problema neste momento, tente novamente.';
+    expect(
+        find.ancestor(
+            of: find.text(message), matching: find.byType(BottomSheet)),
+        findsOneWidget);
   });
 
   testWidgets('deleted on server but refresh failed shows an accurate warning',
