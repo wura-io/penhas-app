@@ -568,11 +568,10 @@ void main() {
     try {
       await durationsRequested.future;
       final sink = await listening.future;
-      sink.success({
-        'type': 'state',
-        'state': 'stopped',
-        'session': 'previous-recording'
-      });
+      for (final state in ['stopped', 'failed', 'recording']) {
+        sink.success(
+            {'type': 'state', 'state': state, 'session': 'previous-recording'});
+      }
       await Future<void>.delayed(Duration.zero);
       expect(progress, isEmpty);
       releaseDurations.complete((30, 900));

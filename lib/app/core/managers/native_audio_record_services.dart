@@ -190,9 +190,16 @@ class NativeAudioRecordServices extends AudioPermissionServices
     if (event['type'] != 'progress' && event['type'] != 'state') return;
     final active = _activeSession;
     final session = event['session'] as String?;
-    if (active == null && event['state'] == 'stopped') return;
-    if (active != null &&
-        (session == null || active.toLowerCase() != session.toLowerCase())) {
+    if (active == null) {
+      final warnings =
+          List<String>.from(event['recoveryWarnings'] as List? ?? const []);
+      if (warnings.isNotEmpty) {
+        _progress.add(AudioActivity(_time, 0,
+            status: 'recovery', recoveryWarnings: warnings));
+      }
+      return;
+    }
+    if (session == null || active.toLowerCase() != session.toLowerCase()) {
       return;
     }
     final ms = (event['elapsedMs'] as num?)?.toInt();
