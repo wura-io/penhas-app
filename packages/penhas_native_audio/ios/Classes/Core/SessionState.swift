@@ -46,6 +46,11 @@ public struct SessionState: Codable {
     public var elapsedMs: Int { capturedFrames * 1000 / sampleRate }
 }
 
+struct SessionStartRecoveryFailure: Error {
+    let start: Error
+    let recovery: Error
+}
+
 extension EvidenceStore {
     public func sessions(owner: String) throws -> [SessionState] {
         try allSessions().filter { $0.owner == owner }
@@ -54,33 +59,37 @@ extension EvidenceStore {
 
     func recoverSessions() throws {
         for value in try allSessions() {
-            if FileManager.default.fileExists(atPath: try transitionURL(value.id).path) {
-                var quarantined = value
-                quarantined.state = "needs_user_action"
-                try saveSession(quarantined)
-                try reportRecoveryIssue(value.id, reason: "signed_transition_uncertain")
-                continue
-            }
-            guard ["starting", "recording", "resuming", "interrupted", "paused"].contains(value.state) else { continue }
-            // Recovery cannot know why the process stopped or restart the microphone.
-            let records = try list(owner: value.owner).filter { $0.session == value.id && $0.status != "interrupted" }
-            let frames = try records.reduce(0) { total, record in
-                let size = try read(record.id).count
-                return total + max(0, size - 44) / 2
-            }
-            let reason: String
-            if value.clockIdentity == nil {
-                reason = "clock_identity_unknown"
-            } else if value.clockIdentity != clockIdentity {
-                reason = "monotonic_clock_epoch_changed"
-            } else if value.checkpointMonotonicNs.map({ monotonicNow() < $0 }) == true {
-                reason = "monotonic_clock_discontinuity"
-            } else {
-                reason = "unknown"
-            }
-            try updateSession(value.id, owner: value.owner, state: "needs_user_action", capturedFrames: frames,
-                              eventType: "recovery", source: "recovery_inference", reason: reason)
+            try recoverSession(value)
         }
+    }
+
+    private func recoverSession(_ value: SessionState) throws {
+        if FileManager.default.fileExists(atPath: try transitionURL(value.id).path) {
+            var quarantined = value
+            quarantined.state = "needs_user_action"
+            try saveSession(quarantined)
+            try reportRecoveryIssue(value.id, reason: "signed_transition_uncertain")
+            return
+        }
+        guard ["starting", "recording", "resuming", "interrupted", "paused"].contains(value.state) else { return }
+        // Recovery cannot know why the process stopped or restart the microphone.
+        let records = try list(owner: value.owner).filter { $0.session == value.id && $0.status != "interrupted" }
+        let frames = try records.reduce(0) { total, record in
+            let size = try read(record.id).count
+            return total + max(0, size - 44) / 2
+        }
+        let reason: String
+        if value.clockIdentity == nil {
+            reason = "clock_identity_unknown"
+        } else if value.clockIdentity != clockIdentity {
+            reason = "monotonic_clock_epoch_changed"
+        } else if value.checkpointMonotonicNs.map({ monotonicNow() < $0 }) == true {
+            reason = "monotonic_clock_discontinuity"
+        } else {
+            reason = "unknown"
+        }
+        try updateSession(value.id, owner: value.owner, state: "needs_user_action", capturedFrames: frames,
+                          eventType: "recovery", source: "recovery_inference", reason: reason)
     }
 
     private func allSessions() throws -> [SessionState] {
@@ -104,6 +113,7 @@ extension EvidenceStore {
     public func confirmStop(_ id: String, owner: String) throws -> SessionState {
         var value = try session(id, owner: owner)
         if value.state == "interrupted" {
+            guard value.capturedFrames > 0 else { throw StoreError.invalid }
             try updateSession(value.id, owner: owner, state: "stopped", capturedFrames: value.capturedFrames,
                               eventType: "stop", source: "user", reason: "explicit_stop_after_interruption")
             value = try session(value.id, owner: owner)
@@ -135,8 +145,10 @@ extension EvidenceStore {
             try updateSession(id, owner: owner, state: "starting", capturedFrames: 0,
                               eventType: "start", source: "user", reason: "capture_requested")
         } catch {
-            try? recoverSessions()
-            throw error
+            let startError = error
+            do { try recoverSession(try session(id, owner: owner)) }
+            catch { throw SessionStartRecoveryFailure(start: startError, recovery: error) }
+            throw startError
         }
     }
 
