@@ -294,7 +294,9 @@ class RecordingService : Service() {
             if (failure != null) {
                 if (capture?.snapshot()?.state == "resuming") capture.resumeFailed() else capture?.fail()
             }
-            else if (explicitlyStopped || capture?.snapshot()?.state != "needs_user_action") capture?.stop()
+            else if (explicitlyStopped) capture?.stop()
+            else if (capture?.snapshot()?.state != "needs_user_action")
+                capture?.stop(source = "native_observation", reason = "capture_ended_without_user_stop")
         } catch (e: Exception) { return e.message ?: "Finalization failed; original retained" }
         return failure
     }
