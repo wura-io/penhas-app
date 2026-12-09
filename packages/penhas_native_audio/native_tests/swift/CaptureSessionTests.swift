@@ -59,6 +59,23 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(try current.snapshot().state, "starting")
     }
 
+    func testInterruptedSessionConfirmationQueuesItsStopAuditEvent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+        let before = try store.pendingAudit(owner: "a").map { $0.event.type }
+        XCTAssertFalse(before.contains("stop"))
+
+        let result = try store.confirmStop(session, owner: "a")
+        XCTAssertEqual(result.state, "stopped")
+        XCTAssertTrue(try store.pendingAudit(owner: "a").contains { $0.event.type == "stop" })
+    }
+
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

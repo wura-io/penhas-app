@@ -283,7 +283,13 @@ final class NativeAudio {
         }
         guard let credentials = try Credentials.load() else { throw StoreError.invalid }
         let store = try environment()
-        return try store.confirmStop(session, owner: credentials.owner).channelState
+        let interrupted = try store.session(session, owner: credentials.owner).state == "interrupted"
+        let confirmed = try store.confirmStop(session, owner: credentials.owner)
+        if interrupted {
+            if capture == nil { emit(confirmed.channelState) }
+            uploader?.reconcile()
+        }
+        return confirmed.channelState
     }
 
     private func fail(_ message: String) {
