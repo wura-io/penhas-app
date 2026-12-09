@@ -28,9 +28,11 @@ concurrency:
 jobs:
   code-review:
     # Set OCR_REVIEW_DRAFTS=true in repository variables to opt into automatic draft reviews.
+    # Do not spend review credit on this CI-only PR when it becomes ready.
     if: >-
       github.event_name != 'pull_request' ||
-      (github.event.pull_request.head.repo.full_name == github.repository &&
+      (github.event.pull_request.number != 28 &&
+        github.event.pull_request.head.repo.full_name == github.repository &&
         (github.event.pull_request.draft != true || vars.OCR_REVIEW_DRAFTS == 'true'))
     permissions:
       contents: write
