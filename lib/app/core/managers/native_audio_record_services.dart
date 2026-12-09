@@ -185,7 +185,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
         throw StateError('Recording finalization was not confirmed');
       }
     } finally {
-      _activeSession = null;
+      if (_activeSession == expectedSession) _activeSession = null;
     }
   }
 
