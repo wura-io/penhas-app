@@ -284,6 +284,41 @@ void main() {
     }
   });
 
+  test('failed preflight never stops a previous unconfirmed session', () async {
+    final configuration = _GateNextConfiguration();
+    String? previousSession;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        previousSession = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        stops++;
+        return {'state': 'failed', 'session': previousSession};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(configuration: configuration);
+    try {
+      await recorder.start();
+      await expectLater(recorder.stop(), throwsStateError);
+
+      final starting = recorder.start();
+      final failedStart = expectLater(starting, throwsStateError);
+      final stopping = recorder.stop();
+      configuration.nextToken.complete(null);
+      await failedStart;
+      await expectLater(stopping, throwsStateError);
+      expect(stops, 1);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
   test('stop waits for a preflight session but not for the first sample',
       () async {
     final configuration = _AwaitingConfiguration();

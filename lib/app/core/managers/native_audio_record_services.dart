@@ -234,7 +234,8 @@ class NativeAudioRecordServices extends AudioPermissionServices
   @override
   Future<void> stop() async {
     final pendingStart = _startSessionReady;
-    final expectedSession = (await pendingStart?.future) ?? _activeSession;
+    final expectedSession =
+        pendingStart == null ? _activeSession : await pendingStart.future;
     if (expectedSession == null) {
       throw StateError('Recording session is not available for finalization');
     }
