@@ -53,6 +53,8 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
   @override
   Widget build(BuildContext context) {
     final status = widget.audioActivity?.status ?? 'starting';
+    final canStop =
+        ['recording', 'paused', 'interrupted', 'resuming'].contains(status);
     final label = switch (status) {
       'recording' => 'Gravando',
       'paused' => 'Gravação pausada',
@@ -67,7 +69,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     return Center(
       child: Semantics(
         identifier: 'audio-stop',
-        label: status == 'recording' ? 'Encerrar gravação' : 'Fechar gravação',
+        label: canStop ? 'Parar gravação' : 'Fechar gravação',
         button: true,
         // The tap lives here, and InkWell is kept out of the semantics tree:
         // its own node would absorb the duration/state children and the
@@ -97,11 +99,16 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: <Widget>[
-                const Icon(
-                  Icons.mic,
+                Icon(
+                  canStop ? Icons.stop : Icons.mic,
                   color: Colors.white,
                   size: 42,
                 ),
+                if (canStop)
+                  const ExcludeSemantics(
+                    child: Text('Parar gravação',
+                        style: TextStyle(color: Colors.white, fontSize: 14)),
+                  ),
                 Semantics(
                   container: true,
                   identifier: 'audio-duration',

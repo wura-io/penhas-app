@@ -46,11 +46,29 @@ void main() {
         tester.getSemantics(find.bySemanticsIdentifier('audio-stop')),
         matchesSemantics(
             identifier: 'audio-stop',
-            label: 'Encerrar gravação',
+            label: 'Parar gravação',
             isButton: true,
             hasTapAction: true));
 
     handle.dispose();
+  });
+
+  testWidgets('recording shows the square stop and invokes its action',
+      (tester) async {
+    var stops = 0;
+    await tester.pumpWidget(MaterialApp(
+      home: Scaffold(
+        body: SoundRecordWidget(
+          audioActivity: AudioActivity('00:05:50', 0, status: 'recording'),
+          onPressed: () => stops++,
+        ),
+      ),
+    ));
+    expect(find.byIcon(Icons.stop), findsOneWidget);
+    expect(find.byIcon(Icons.mic), findsNothing);
+    expect(find.text('Parar gravação'), findsOneWidget);
+    await tester.tap(find.text('Parar gravação'));
+    expect(stops, 1);
   });
 
   testWidgets('renames the state node when the native state changes',
