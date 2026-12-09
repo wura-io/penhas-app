@@ -24,7 +24,6 @@ class AudioRecordPage extends StatefulWidget {
 class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AudioActivity? _audioActivity;
-  bool _changingRecording = false;
   StreamSubscription? _streamSubscription;
   AudioRecordController get controller => widget.controller;
 
@@ -62,24 +61,6 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     super.dispose();
   }
 
-  Future<void> _changeRecording(Future<void> Function() action) async {
-    if (_changingRecording) return;
-    setState(() => _changingRecording = true);
-    try {
-      await action();
-    } catch (_) {
-      if (mounted) {
-        showSnackBar(
-          scaffoldKey: _scaffoldKey,
-          message:
-              'Não foi possível alterar a gravação. Confira o estado exibido.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _changingRecording = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
@@ -105,16 +86,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
                   onPressed: () async => controller.stopAudioRecord(),
                 ),
               ),
-              AudioRecordControls(
-                activity: _audioActivity,
-                busy: _changingRecording,
-                onPause: controller.supportsPause
-                    ? () => _changeRecording(controller.pauseAudioRecord)
-                    : null,
-                onResume: controller.supportsPause
-                    ? () => _changeRecording(controller.resumeAudioRecord)
-                    : null,
-              ),
+              AudioRecordControls(activity: _audioActivity),
             ],
           ),
         ),

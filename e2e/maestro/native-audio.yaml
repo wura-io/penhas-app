@@ -21,40 +21,12 @@ name: Native recording survives background and stops
     id: "audio-state-recording"
 - assertVisible:
     id: "audio-duration"
-- tapOn:
+- assertNotVisible:
     id: "audio-pause"
-- extendedWaitUntil:
-    visible:
-      id: "audio-state-paused"
-    timeout: 10000
-- copyTextFrom:
-    id: "audio-duration"
-- evalScript: ${output.pausedDuration = maestro.copiedText}
-- pressKey: Home
-- launchApp:
-    stopApp: false
-- assertVisible:
-    id: "audio-state-paused"
-- copyTextFrom:
-    id: "audio-duration"
-- assertTrue: ${maestro.copiedText == output.pausedDuration}
-- tapOn:
+- assertNotVisible:
     id: "audio-resume"
-- extendedWaitUntil:
-    visible:
-      id: "audio-state-recording"
-    timeout: 15000
-- scrollUntilVisible:
-    element:
-      id: "audio-gap-1"
-    direction: DOWN
-# One accessibility node holds the whole gap block, so match inside it.
-- assertVisible: "(?s).*Lacuna 1 — limites estimados.*"
-- assertVisible: "(?s).*Fim declarado: .*"
-- scrollUntilVisible:
-    element:
-      id: "audio-stop"
-    direction: UP
+- assertNotVisible:
+    text: "(?s).*Lacuna.*"
 - tapOn:
     id: "audio-stop"
 - extendedWaitUntil:

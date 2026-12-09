@@ -55,11 +55,11 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     final status = widget.audioActivity?.status ?? 'starting';
     final label = switch (status) {
       'recording' => 'Gravando',
-      'paused' => 'Gravação pausada',
+      'paused' => 'Gravação interrompida. Pare e inicie uma nova gravação.',
       'stopped' => 'Salvo neste aparelho',
       'needs_user_action' => 'Gravação interrompida. Inicie uma nova gravação.',
       'interrupted' => 'Gravação interrompida',
-      'resuming' => 'Retomando gravação',
+      'resuming' => 'Preparando gravação',
       'failed' || 'error' => 'Falha na gravação',
       'idle' => 'Gravação não iniciada',
       _ => 'Iniciando gravação',
@@ -124,14 +124,6 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                       style:
                           const TextStyle(color: Colors.white, fontSize: 14)),
                 ),
-                if ((widget.audioActivity?.gapCount ?? 0) > 0)
-                  Text(
-                    widget.audioActivity!.gapCount == 1
-                        ? '1 lacuna na gravação'
-                        : '${widget.audioActivity!.gapCount} lacunas na gravação',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
               ],
             ),
           ),

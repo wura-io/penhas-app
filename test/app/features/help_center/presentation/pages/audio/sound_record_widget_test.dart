@@ -4,18 +4,18 @@ import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
 
 void main() {
-  testWidgets('resumed recording still displays its coverage gap',
+  testWidgets('resumed recording keeps gap metadata out of the user screen',
       (tester) async {
+    final activity =
+        AudioActivity('00:05:50', 0, status: 'recording', gapCount: 1);
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: SoundRecordWidget(
-          audioActivity:
-              AudioActivity('00:05:50', 0, status: 'recording', gapCount: 1),
-        ),
+        body: SoundRecordWidget(audioActivity: activity),
       ),
     ));
     expect(find.text('Gravando'), findsOneWidget);
-    expect(find.text('1 lacuna na gravação'), findsOneWidget);
+    expect(find.text('1 lacuna na gravação'), findsNothing);
+    expect(activity.gapCount, 1);
   });
 
   testWidgets(
