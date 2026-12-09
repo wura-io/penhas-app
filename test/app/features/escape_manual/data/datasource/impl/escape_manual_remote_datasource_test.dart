@@ -3,6 +3,7 @@ import 'dart:math';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/error/exceptions.dart';
 import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/storage/object_store.dart';
 import 'package:penhas/app/core/types/json.dart';
@@ -358,6 +359,20 @@ void main() {
             expect(result, equals(expectedEscapeManual));
           },
         );
+
+        test('a stale session cannot return the previous account cache',
+            () async {
+          when(() => mockCacheStorage.retrieve()).thenAnswer(
+              (_) async => escapeManualRemoteModelFixture.asJsonObject);
+          when(() => mockApiProvider.get(
+                path: any(named: 'path'),
+                parameters: any(named: 'parameters'),
+              )).thenThrow(ApiProviderSessionChangedError());
+
+          await expectLater(
+              sut.fetch(), throwsA(isA<ApiProviderSessionChangedError>()));
+          verifyNever(() => mockCacheStorage.save(any()));
+        });
       });
     });
 

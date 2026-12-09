@@ -3,6 +3,9 @@ import 'failures.dart';
 
 class ApiProviderErrorMapper {
   static Failure map(Object error) {
+    if (error is ApiProviderSessionChangedError) {
+      return ServerFailure();
+    }
     if (error is NetworkServerException) {
       return InternetConnectionFailure();
     }

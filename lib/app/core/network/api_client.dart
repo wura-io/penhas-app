@@ -276,7 +276,7 @@ extension _ApiProvider on ApiProvider {
             (_serverConfiguration is ISessionRevision &&
                 (_serverConfiguration as ISessionRevision)
                     .sessionTransitionPending))) {
-      throw ApiProviderSessionError();
+      throw ApiProviderSessionChangedError();
     }
   }
 
@@ -320,7 +320,7 @@ extension _ApiProvider on ApiProvider {
   ]) async {
     final token = await _serverConfiguration.apiToken ?? '';
     if (expectedToken != null && expectedToken != token) {
-      throw ApiProviderSessionError();
+      throw ApiProviderSessionChangedError();
     }
     final userAgent = await _serverConfiguration.userAgent;
     if (expectedToken != null &&
@@ -328,7 +328,7 @@ extension _ApiProvider on ApiProvider {
             headers.entries.any((header) =>
                 header.key.toLowerCase() == 'x-api-key' &&
                 header.value != token))) {
-      throw ApiProviderSessionError();
+      throw ApiProviderSessionChangedError();
     }
     final Map<String, String> httpHeaders = {
       'X-Api-Key': token,

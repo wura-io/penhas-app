@@ -5,7 +5,9 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/error/api_provider_error_mapper.dart';
 import 'package:penhas/app/core/error/exceptions.dart';
+import 'package:penhas/app/core/error/failures.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
@@ -60,6 +62,23 @@ void main() {
   });
 
   group(ApiProvider, () {
+    test('local supersession differs from an HTTP unauthorized response',
+        () async {
+      expect(ApiProviderErrorMapper.map(ApiProviderSessionChangedError()),
+          ServerFailure());
+      expect(ApiProviderErrorMapper.map(ApiProviderSessionError()),
+          ServerSideSessionFailed());
+
+      when(() => apiClient.send(any())).thenAnswer((_) async =>
+          http.StreamedResponse(http.ByteStream.fromBytes(const []), 401));
+      final sut = ApiProvider(
+          serverConfiguration: serverConfiguration, apiClient: apiClient);
+      await expectLater(
+          sut.get(path: '/me/chats-messages'),
+          throwsA(allOf(isA<ApiProviderSessionError>(),
+              isNot(isA<ApiProviderSessionChangedError>()))));
+    });
+
     test('an unpinned request cannot send after logout during header setup',
         () async {
       final configuration = _RevisionConfiguration();
@@ -73,7 +92,8 @@ void main() {
       configuration.sessionRevision++;
       configuration.agentReleased.complete('test');
 
-      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
       verifyNever(() => apiClient.send(any()));
     });
 
@@ -95,7 +115,8 @@ void main() {
       configuration.sessionRevision++;
       response.complete(http.Response('previous account audio', 200));
 
-      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
       verifyNever(() => mockFile.writeAsBytesSync(any()));
     });
 
@@ -115,7 +136,8 @@ void main() {
       response.complete(http.StreamedResponse(
           http.ByteStream.fromBytes(utf8.encode('old account messages')), 200));
 
-      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
     });
 
     test('an in-flight account transition never sends the preceding token',
@@ -127,7 +149,7 @@ void main() {
       configuration.agentReleased.complete('test');
 
       await expectLater(sut.get(path: '/me/chats-messages'),
-          throwsA(isA<ApiProviderSessionError>()));
+          throwsA(isA<ApiProviderSessionChangedError>()));
       verifyNever(() => apiClient.send(any()));
     });
 

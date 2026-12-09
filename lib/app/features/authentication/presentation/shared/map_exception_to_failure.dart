@@ -7,6 +7,8 @@ class MapExceptionToFailure {
   static Failure map(Object error) {
     if (error is InternetConnectionException) {
       return InternetConnectionFailure();
+    } else if (error is ApiProviderSessionChangedError) {
+      return ServerFailure();
     } else if (error is ApiProviderSessionError) {
       return ServerSideSessionFailed();
     } else if (error is NetworkServerException) {

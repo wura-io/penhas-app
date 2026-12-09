@@ -35,6 +35,11 @@ void main() {
       },
     );
 
+    test('a superseded local request cannot invalidate the current login', () {
+      expect(MapExceptionToFailure.map(ApiProviderSessionChangedError()),
+          ServerFailure());
+    });
+
     test(
       'should map to ServerFailure when exception is NetworkServerException',
       () {
