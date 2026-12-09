@@ -15,12 +15,17 @@ abstract interface class IStrictApiTokenReader {
   Future<String?> get verifiedApiToken;
 }
 
+abstract interface class ISessionCredentialGuard {
+  Future<bool> get credentialsBlocked;
+}
+
 class ApiServerConfigure
     implements
         IApiServerConfigure,
         Listenable,
         ISessionRevision,
-        IStrictApiTokenReader {
+        IStrictApiTokenReader,
+        ISessionCredentialGuard {
   ApiServerConfigure({
     required IAppConfiguration appConfiguration,
     Platform? platform,
@@ -43,6 +48,14 @@ class ApiServerConfigure
   Future<String?> get verifiedApiToken {
     final app = _appConfiguration;
     return app is AppConfiguration ? app.readApiTokenStrict() : app.apiToken;
+  }
+
+  @override
+  Future<bool> get credentialsBlocked {
+    final app = _appConfiguration;
+    return app is AppConfiguration
+        ? app.credentialsBlocked
+        : Future<bool>.value(false);
   }
 
   @override

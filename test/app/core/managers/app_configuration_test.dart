@@ -36,6 +36,9 @@ void main() {
       localStorage = LocalStorageMock();
       when(() => localStorage.delete('br.com.penhas.userProfile'))
           .thenAnswer((_) async {});
+      when(() => localStorage.delete(appModeKey)).thenAnswer((_) async {});
+      when(() => localStorage.delete('br.com.penhas.appModules'))
+          .thenAnswer((_) async {});
       when(() => localStorage.get(cleanupPendingKey))
           .thenAnswer((_) async => null);
       when(() => localStorage.put(cleanupPendingKey, 'pending'))
@@ -135,6 +138,59 @@ void main() {
       expect(await configuration.apiToken, isEmpty);
       expect(await configuration.authorizationStatus,
           AuthorizationStatus.anonymous);
+    });
+
+    test('partial marker deletion never publishes a failed login after restart',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _DeleteMarkerThenFailStorage();
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+
+      await expectLater(configuration.saveApiToken(token: 'partially-saved'),
+          throwsStateError);
+      expect(await configuration.apiToken, isEmpty);
+      expect(await configuration.authorizationStatus,
+          AuthorizationStatus.anonymous);
+      expect(storage.data[cleanupPendingKey], 'pending');
+
+      final restarted = AppConfiguration(storage: storage, hive: mockHive);
+      expect(await restarted.apiToken, isEmpty);
+      expect(
+          await restarted.authorizationStatus, AuthorizationStatus.anonymous);
+    });
+
+    test('failed marker restoration removes the partially published token',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _DeleteMarkerThenFailStorage()..failRestoration = true;
+      final configuration = AppConfiguration(storage: storage, hive: mockHive);
+
+      await expectLater(configuration.saveApiToken(token: 'partially-saved'),
+          throwsStateError);
+      expect(storage.data[apiTokenKey], isNull);
+      final restarted = AppConfiguration(storage: storage, hive: mockHive);
+      expect(await restarted.apiToken, isEmpty);
+      expect(
+          await restarted.authorizationStatus, AuthorizationStatus.anonymous);
     });
 
     test('second marker read failure cannot authenticate an old token',
@@ -361,7 +417,7 @@ void main() {
 
         // assert
         verify(() => localStorage.put(apiTokenKey, token)).called(1);
-        expect(sessionChanges, 1);
+        expect(sessionChanges, 2);
       },
     );
 
@@ -436,11 +492,12 @@ void main() {
       (appConfiguration as Listenable).addListener(() => changes++);
 
       await expectLater(appConfiguration.logout(), throwsStateError);
-      expect(changes, 1);
+      expect(changes, 2);
       verify(() => localStorage.delete(apiTokenKey)).called(1);
     });
 
-    test('token deletion failure preserves local data and does not notify',
+    test(
+        'token deletion failure preserves local data and reports both transitions',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(
@@ -460,7 +517,7 @@ void main() {
       await expectLater(appConfiguration.logout(), throwsStateError);
       verifyNever(() => localStorage.delete(offlineHashKey));
       verifyNever(() => mockHive.deleteFromDisk());
-      expect(changes, 0);
+      expect(changes, 2);
     });
 
     test('new session waits until logout cleanup has settled', () async {
@@ -524,6 +581,43 @@ void main() {
       expect(configuration.sessionTransitionPending, isFalse);
     });
 
+    test('observers see the start and end of a queued logout', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final configuration = AppConfiguration(
+        storage: localStorage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final writing =
+          configuration.runIfSessionCurrent(configuration.sessionRevision, () {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
+      when(() => localStorage.delete(apiTokenKey)).thenAnswer((_) async {});
+      when(() => localStorage.delete(offlineHashKey)).thenAnswer((_) async {});
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final states = <bool>[];
+      configuration.addListener(
+          () => states.add(configuration.sessionTransitionPending));
+
+      final logout = configuration.logout();
+      expect(states, [true]);
+      release.complete();
+      await writing;
+      await logout;
+      expect(states.last, isFalse);
+    });
+
     test('logout does not wait for audio identity HTTP after login publishes',
         () async {
       final identityRequested = Completer<void>();
@@ -548,14 +642,17 @@ void main() {
           }));
 
       final login = configuration.saveApiToken(token: 'new-session');
+      final loginFailure = expectLater(login, throwsStateError);
       await identityRequested.future.timeout(const Duration(seconds: 1));
       final logout = configuration.logout();
       try {
         await logout.timeout(const Duration(milliseconds: 200));
         expect(storage.data[apiTokenKey], isNull);
+        await loginFailure.timeout(const Duration(milliseconds: 200));
+        expect(identityResponse.isCompleted, isFalse);
       } finally {
         identityResponse.complete(http.Response('unavailable', 503));
-        await expectLater(login, throwsStateError);
+        await loginFailure;
         await logout;
       }
     });
@@ -586,11 +683,15 @@ void main() {
       );
 
       final first = configuration.saveApiToken(token: 'first');
+      final firstFailure = expectLater(first, throwsStateError);
       await firstRequested.future.timeout(const Duration(seconds: 1));
       await configuration.saveApiToken(token: 'second');
-      firstIdentity.complete(http.Response('unavailable', 503));
-
-      await expectLater(first, throwsStateError);
+      try {
+        await firstFailure.timeout(const Duration(milliseconds: 200));
+      } finally {
+        firstIdentity.complete(http.Response('unavailable', 503));
+        await firstFailure;
+      }
       expect(storage.data[apiTokenKey], 'second');
     });
 
@@ -613,7 +714,10 @@ void main() {
       );
       final seenToken = Completer<String>();
       configuration.addListener(() async {
-        seenToken.complete(await configuration.apiToken);
+        final token = await configuration.apiToken;
+        if (token == 'published' && !seenToken.isCompleted) {
+          seenToken.complete(token);
+        }
       });
 
       await configuration.saveApiToken(token: 'published');
@@ -794,7 +898,7 @@ void main() {
       await Future.wait([first, second, waiter]);
       expect(waiterSettled, isTrue);
       verify(() => mockHive.deleteFromDisk()).called(1);
-      expect(notifications, 1);
+      expect(notifications, 2);
       expect(storage.data[cleanupPendingKey], isNull);
     });
 
@@ -835,6 +939,84 @@ void main() {
 
       expect(storage.data[apiTokenKey], isNull);
       expect(hashDeletes, greaterThanOrEqualTo(2));
+    });
+
+    test('an obsolete queued login never writes its token', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final hash = Completer<void>();
+      final started = Completer<void>();
+      final storage = _PendingHashStorage(hash.future, () {
+        if (!started.isCompleted) started.complete();
+      })
+        ..data[apiTokenKey] = 'previous-session';
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+
+      final loggingOut = configuration.logout();
+      await started.future.timeout(const Duration(seconds: 1));
+      final obsolete = configuration.saveApiToken(token: 'obsolete');
+      final obsoleteFailure = expectLater(obsolete, throwsStateError);
+      final current = configuration.saveApiToken(token: 'current');
+      hash.complete();
+      await loggingOut;
+      await obsoleteFailure;
+      await current;
+
+      expect(storage.tokenWrites, ['current']);
+      expect(storage.data[apiTokenKey], 'current');
+    });
+
+    test('account switch removes a previous profile saved while queued',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()
+        ..data[apiTokenKey] = 'old-token'
+        ..data['br.com.penhas.appConfigurationModes'] = 'old-modes'
+        ..data['br.com.penhas.appModules'] = 'old-modules';
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        nativeAudioClient:
+            MockClient((_) async => http.Response('unavailable', 503)),
+      );
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final previousProfile = configuration.runIfSessionCurrent(
+          configuration.sessionRevision, () async {
+        entered.complete();
+        await release.future;
+        await storage.put('br.com.penhas.userProfile', 'old-profile');
+      });
+      await entered.future;
+      final switching = configuration.saveApiToken(token: 'new-token');
+      release.complete();
+      expect(await previousProfile, isFalse);
+      await switching;
+
+      expect(storage.data[apiTokenKey], 'new-token');
+      expect(storage.data['br.com.penhas.userProfile'], isNull);
+      expect(storage.data['br.com.penhas.appConfigurationModes'], isNull);
+      expect(storage.data['br.com.penhas.appModules'], isNull);
     });
 
     test('incomplete cleanup blocks another account after app restart',
@@ -935,6 +1117,30 @@ class _BlockedMarkerDeletionStorage extends _MemoryStorage {
   }
 }
 
+class _DeleteMarkerThenFailStorage extends _MemoryStorage {
+  bool failFirstDelete = true;
+  bool failRestoration = false;
+
+  @override
+  Future<void> put(String key, String? value) async {
+    if (key == 'br.com.penhas.logoutCleanupPending' &&
+        !failFirstDelete &&
+        failRestoration) {
+      throw StateError('marker restoration failed');
+    }
+    await super.put(key, value);
+  }
+
+  @override
+  Future<void> delete(String key) async {
+    await super.delete(key);
+    if (key == 'br.com.penhas.logoutCleanupPending' && failFirstDelete) {
+      failFirstDelete = false;
+      throw StateError('preferences deletion failed after secure deletion');
+    }
+  }
+}
+
 class _FailMarkerReadStorage extends _MemoryStorage {
   @override
   Future<String?> get(String key) {
@@ -989,6 +1195,13 @@ class _PendingHashStorage extends _MemoryStorage {
   final Future<void> firstDelete;
   final void Function() onHashDelete;
   int deletes = 0;
+  final tokenWrites = <String?>[];
+
+  @override
+  Future<void> put(String key, String? value) async {
+    if (key == 'br.com.penhas.tokenServer') tokenWrites.add(value);
+    await super.put(key, value);
+  }
 
   @override
   Future<void> delete(String key) async {

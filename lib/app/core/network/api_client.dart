@@ -337,11 +337,21 @@ extension _ApiProvider on ApiProvider {
     ApiContentType? contentType,
     String? expectedToken,
   ]) async {
+    if (_serverConfiguration is ISessionCredentialGuard &&
+        await (_serverConfiguration as ISessionCredentialGuard)
+            .credentialsBlocked) {
+      throw ApiProviderSessionChangedError();
+    }
     final token = await _serverConfiguration.apiToken ?? '';
     if (expectedToken != null && expectedToken != token) {
       throw ApiProviderSessionChangedError();
     }
     final userAgent = await _serverConfiguration.userAgent;
+    if (_serverConfiguration is ISessionCredentialGuard &&
+        await (_serverConfiguration as ISessionCredentialGuard)
+            .credentialsBlocked) {
+      throw ApiProviderSessionChangedError();
+    }
     if (expectedToken != null &&
         ((await _serverConfiguration.apiToken ?? '') != token ||
             headers.entries.any((header) =>

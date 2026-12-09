@@ -427,15 +427,16 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         final originalCount = timeline.length;
         final response = Completer<Either<Failure, TweetSessionEntity>>();
+        final secondRequestStarted = Completer<void>();
         when(() => repository.fetch(
-                option: any(named: 'option'),
-                expectedToken: any(named: 'expectedToken')))
-            .thenAnswer((_) => response.future);
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken'))).thenAnswer((_) {
+          secondRequestStarted.complete();
+          return response.future;
+        });
 
         final pending = sut.fetchNewestTweet();
-        await untilCalled(() => repository.fetch(
-            option: any(named: 'option'),
-            expectedToken: any(named: 'expectedToken')));
+        await secondRequestStarted.future.timeout(const Duration(seconds: 1));
         storage.failNextRead = true;
         response.complete(right(secondSessionResponse));
 
@@ -480,7 +481,79 @@ void main() {
         expect(timeline.last.tweets, contains(tweet));
       });
 
-      test('failed delete reconciles after a logout that cannot remove token',
+      test('failed delete cannot roll back a newer filtered reload', () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        var loads = 0;
+        when(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken:
+                any(named: 'expectedToken'))).thenAnswer((_) async =>
+            right(++loads == 1 ? firstSessionResponse : secondSessionResponse));
+        await sut.fetchNewestTweet();
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+        final deleted = Completer<Either<Failure, ValidField>>();
+        final deletingStarted = Completer<void>();
+        when(() => repository.delete(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken'))).thenAnswer((_) {
+          deletingStarted.complete();
+          return deleted.future;
+        });
+
+        final deleting = sut.delete(tweet);
+        await deletingStarted.future.timeout(const Duration(seconds: 1));
+        expect((await sut.reloadTweetFeed()).isRight(), isTrue);
+        deleted.complete(left(ServerFailure()));
+        expect((await deleting).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets,
+            unorderedEquals(secondSessionResponse.tweets));
+      });
+
+      test('create succeeding after reload does not enter the new filter',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(secondSessionResponse));
+        final created = Completer<Either<Failure, TweetEntity>>();
+        final createStarted = Completer<void>();
+        when(() => repository.create(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken'))).thenAnswer((_) {
+          createStarted.complete();
+          return created.future;
+        });
+
+        final creating = sut.create('new post');
+        await createStarted.future.timeout(const Duration(seconds: 1));
+        expect((await sut.reloadTweetFeed()).isRight(), isTrue);
+        created
+            .complete(right(firstSessionResponse.tweets.first as TweetEntity));
+        expect((await creating).isRight(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets,
+            unorderedEquals(secondSessionResponse.tweets));
+      });
+
+      test('failed logout keeps old feed hidden until it is fetched again',
           () async {
         final messenger =
             TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -522,6 +595,9 @@ void main() {
         await logoutFailed;
 
         expect((await deleting).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets, isEmpty);
+        expect((await sut.fetchNewestTweet()).isRight(), isTrue);
         await Future<void>.delayed(Duration.zero);
         expect(timeline.last.tweets, contains(tweet));
       });

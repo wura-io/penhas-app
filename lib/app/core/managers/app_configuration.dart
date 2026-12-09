@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'dart:io';
@@ -64,6 +65,7 @@ class AppConfiguration extends ChangeNotifier
   final _tokenKey = 'br.com.penhas.tokenServer';
   final _cleanupPendingKey = 'br.com.penhas.logoutCleanupPending';
   final _appModes = 'br.com.penhas.appConfigurationModes';
+  final _appModules = 'br.com.penhas.appModules';
   final _offlineHash = 'br.com.penhas.offlineHash';
   final _userProfileKey = 'br.com.penhas.userProfile';
 
@@ -95,11 +97,13 @@ class AppConfiguration extends ChangeNotifier
 
   void Function() _beginSessionTransition() {
     ++_pendingSessionTransitions;
+    if (_pendingSessionTransitions == 1) notifyListeners();
     var released = false;
     return () {
       if (released) return;
       released = true;
       --_pendingSessionTransitions;
+      if (_pendingSessionTransitions == 0) notifyListeners();
     };
   }
 
@@ -135,19 +139,33 @@ class AppConfiguration extends ChangeNotifier
 
   Future<String> readApiTokenStrict() async {
     final revision = _sessionRevision;
-    if (sessionTransitionPending ||
+    if (_cleanupFailure != null ||
+        sessionTransitionPending ||
         await _storage.get(_cleanupPendingKey) != null ||
         sessionTransitionPending) {
       return '';
     }
     final token = await _readTokenStrict();
-    if (sessionTransitionPending ||
+    if (_cleanupFailure != null ||
+        sessionTransitionPending ||
         await _storage.get(_cleanupPendingKey) != null ||
         sessionTransitionPending) {
       return '';
     }
     if (_sessionRevision != revision) return '';
     return token;
+  }
+
+  Future<bool> get credentialsBlocked async {
+    if (_cleanupFailure != null || sessionTransitionPending) return true;
+    try {
+      return await _storage.get(_cleanupPendingKey) != null ||
+          _cleanupFailure != null ||
+          sessionTransitionPending;
+    } catch (error, stack) {
+      logError(error, stack);
+      return true;
+    }
   }
 
   Future<String> _readTokenStrict() async =>
@@ -188,10 +206,10 @@ class AppConfiguration extends ChangeNotifier
     final release = _beginSessionTransition();
     final persisted = _serializeSession(() async {
       try {
+        if (revision != _sessionRevision) {
+          throw StateError('Sign-in session was superseded');
+        }
         await _saveApiToken(token, onPublished: release);
-      } catch (_) {
-        notifyListeners();
-        rethrow;
       } finally {
         release();
       }
@@ -199,13 +217,28 @@ class AppConfiguration extends ChangeNotifier
     if (token == null || token.isEmpty) return persisted;
     return persisted.then((_) async {
       if (revision == _sessionRevision && !sessionTransitionPending) {
+        final canceled = Completer<void>();
+        void onRevisionChanged() {
+          if (revision != _sessionRevision && !canceled.isCompleted) {
+            canceled.complete();
+          }
+        }
+
+        addListener(onRevisionChanged);
         try {
-          await configureNativeAudio(ApiServerConfigure(appConfiguration: this),
-              client: _nativeAudioClient,
-              isSessionCurrent: () =>
-                  revision == _sessionRevision && !sessionTransitionPending);
+          await Future.any<void>([
+            configureNativeAudio(ApiServerConfigure(appConfiguration: this),
+                client: _nativeAudioClient,
+                isSessionCurrent: () =>
+                    revision == _sessionRevision && !sessionTransitionPending),
+            canceled.future.then<void>(
+                (_) => throw StateError('Sign-in session was superseded')),
+          ]);
         } catch (error, stack) {
+          if (revision != _sessionRevision) rethrow;
           logError(error, stack);
+        } finally {
+          removeListener(onRevisionChanged);
         }
       }
       if (revision != _sessionRevision || sessionTransitionPending) {
@@ -229,12 +262,30 @@ class AppConfiguration extends ChangeNotifier
     if (token != await _readTokenStrict()) {
       await PenhasNativeAudio().suspend();
       await _storage.delete(_offlineHash);
+      await _storage.delete(_userProfileKey);
+      await _storage.delete(_appModes);
+      await _storage.delete(_appModules);
     }
     await _storage.put(_cleanupPendingKey, 'pending');
     await _storage.put(_tokenKey, token);
-    await _storage.delete(_cleanupPendingKey);
+    try {
+      await _storage.delete(_cleanupPendingKey);
+    } catch (error, stack) {
+      _cleanupFailure = error;
+      _cleanupStack = stack;
+      try {
+        await _storage.put(_cleanupPendingKey, 'pending');
+      } catch (restoreError, restoreStack) {
+        logError(restoreError, restoreStack);
+        try {
+          await _storage.delete(_tokenKey);
+        } catch (rollbackError, rollbackStack) {
+          logError(rollbackError, rollbackStack);
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
+    }
     onPublished();
-    notifyListeners();
     return;
   }
 
@@ -284,7 +335,6 @@ class AppConfiguration extends ChangeNotifier
       }
       Error.throwWithStackTrace(error, stack);
     }
-    notifyListeners();
     Object? cleanupError;
     StackTrace? cleanupStack;
     void recordError(Object error, StackTrace stack) {
@@ -300,6 +350,8 @@ class AppConfiguration extends ChangeNotifier
       await Future.wait([
         Future<void>.sync(() => _storage.delete(_offlineHash)),
         Future<void>.sync(() => _storage.delete(_userProfileKey)),
+        Future<void>.sync(() => _storage.delete(_appModes)),
+        Future<void>.sync(() => _storage.delete(_appModules)),
         Future<void>.sync(() async {
           await _hive.deleteFromDisk();
           // Closed persistent boxes are not included in deleteFromDisk().

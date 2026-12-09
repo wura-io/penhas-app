@@ -74,7 +74,7 @@ class AppStateUseCase {
       if (userProfile != null) {
         await _userProfileStore.save(userProfile);
       }
-      _analytics.setProperties(appStateEntity.analyticsProps);
+      await _analytics.setProperties(appStateEntity.analyticsProps);
       await _appConfiguration.saveAppModes(appStateEntity.appMode);
       await _appModulesServices.save(appStateEntity.modules);
     }

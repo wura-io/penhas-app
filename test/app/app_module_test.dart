@@ -5,13 +5,18 @@ import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:hive_flutter/hive_flutter.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:modular_test/modular_test.dart';
+import 'package:package_info_plus/package_info_plus.dart';
 import 'package:penhas/app/app_module.dart';
 import 'package:penhas/app/core/data/authorization_status.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/managers/background_task_manager.dart';
 import 'package:penhas/app/core/managers/impl/background_task_manager.dart';
+import 'package:penhas/app/core/error/exceptions.dart';
+import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/remoteconfig/i_remote_config.dart';
 import 'package:penhas/app/core/remoteconfig/remote_config.dart';
@@ -23,6 +28,7 @@ import 'package:shared_preferences_platform_interface/shared_preferences_platfor
 class _MemoryStorage implements ILocalStorage {
   final _data = <String, String>{};
   Completer<void>? hashDeletion;
+  final hashDeletionStarted = Completer<void>();
   bool failAfterTokenWrite = false;
 
   @override
@@ -46,6 +52,7 @@ class _MemoryStorage implements ILocalStorage {
   @override
   Future<void> delete(String key) async {
     if (key == 'br.com.penhas.offlineHash' && hashDeletion != null) {
+      if (!hashDeletionStarted.isCompleted) hashDeletionStarted.complete();
       await hashDeletion!.future;
     }
     _data.remove(key);
@@ -141,7 +148,7 @@ void main() {
     await auth.saveApiToken(token: '');
     await auth.saveApiToken(token: null);
 
-    expect(changes, ['', null]);
+    expect(changes, [null, '', '', null]);
     expect(await feed.apiToken, '');
   });
 
@@ -173,9 +180,49 @@ void main() {
 
     expect(storage._data['br.com.penhas.tokenServer'], 'new-session');
     expect(storage._data['br.com.penhas.logoutCleanupPending'], 'pending');
-    expect(changes, 1);
+    expect(changes, 2);
     expect(await auth.authorizationStatus, AuthorizationStatus.anonymous);
     expect(await feed.apiToken, isEmpty);
+  });
+
+  test('partial token write blocks authenticated requests before network',
+      () async {
+    PackageInfo.setMockInitialValues(
+      appName: 'Penhas',
+      packageName: 'br.com.penhas',
+      version: '1',
+      buildNumber: '1',
+      buildSignature: '',
+    );
+    final storage = _MemoryStorage()
+      .._data['br.com.penhas.tokenServer'] = 'previous-session'
+      ..failAfterTokenWrite = true;
+    cleanGlobals();
+    addTearDown(cleanGlobals);
+    initModule(AppModule(),
+        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('penhas/evidence'), (_) async => null);
+    addTearDown(() {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), null);
+    });
+    await expectLater(
+        Modular.get<IAppConfiguration>().saveApiToken(token: 'partial'),
+        throwsStateError);
+    final requests = <http.Request>[];
+    final api = ApiProvider(
+        serverConfiguration: Modular.get<IApiServerConfigure>(),
+        apiClient: MockClient((request) async {
+          requests.add(request);
+          return http.Response('{}', 200);
+        }));
+
+    await expectLater(api.get(path: '/me/tarefas'),
+        throwsA(isA<ApiProviderSessionChangedError>()));
+    expect(requests, isEmpty);
   });
 
   test('production feed invalidates on logout before cleanup finishes',
@@ -211,8 +258,11 @@ void main() {
     final logout = auth.logout();
     await notified.future.timeout(const Duration(seconds: 2));
     expect(await feed.apiToken, '');
+    await storage.hashDeletionStarted.future
+        .timeout(const Duration(seconds: 2));
     expect(storage.hashDeletion!.isCompleted, isFalse);
+    final logoutFailure = expectLater(logout, throwsStateError);
     storage.hashDeletion!.completeError(StateError('later cleanup failed'));
-    await expectLater(logout, throwsStateError);
+    await logoutFailure;
   });
 }

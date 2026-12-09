@@ -251,6 +251,7 @@ class FeedUseCases {
   Future<Either<Failure, FeedCache>> create(String content) async {
     if (_disposed) return left(ServerSideSessionFailed());
     final session = _sessionGeneration;
+    final feed = _feedGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
     if (!readable ||
@@ -270,8 +271,10 @@ class FeedUseCases {
       return left(ServerSideSessionFailed());
     }
     return result.map((tweet) {
-      _insertCreatedTweetIntoCache(tweet);
-      _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch));
+      if (feed == _feedGeneration) {
+        _insertCreatedTweetIntoCache(tweet);
+        _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch));
+      }
       return FeedCache(tweets: _tweetCacheFetch);
     });
   }
@@ -291,6 +294,7 @@ class FeedUseCases {
     final previousTweetReplyMap = _tweetReplyMap.map(
       (key, value) => MapEntry(key, value.toList()),
     );
+    final removedFromFeed = _feedGeneration;
 
     _removeFromCache(tweet);
     _updateStream();
@@ -322,12 +326,14 @@ class FeedUseCases {
     }
     return result.fold(
       (failure) {
-        _tweetCacheFetch = previousTweetCacheFetch;
-        _tweetReplyMap
-          ..clear()
-          ..addAll(previousTweetReplyMap);
-        _updateStream();
-        _tweetDetailsStreamCtrl.add(_tweetReplyMap);
+        if (_feedGeneration == removedFromFeed) {
+          _tweetCacheFetch = previousTweetCacheFetch;
+          _tweetReplyMap
+            ..clear()
+            ..addAll(previousTweetReplyMap);
+          _updateStream();
+          _tweetDetailsStreamCtrl.add(_tweetReplyMap);
+        }
         return left(failure);
       },
       (_) {

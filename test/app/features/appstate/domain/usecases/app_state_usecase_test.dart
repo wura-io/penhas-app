@@ -50,13 +50,42 @@ void main() {
   });
 
   group(AppStateUseCase, () {
+    test('check waits for analytics properties before releasing persistence',
+        () async {
+      final model = AppStateModel.fromJson(
+          await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
+      final analyticsDone = Completer<void>();
+      when(() => appStateRepository.check())
+          .thenAnswer((_) async => right(model));
+      when(() => profileStore.save(model.userProfile!))
+          .thenAnswer((_) async {});
+      when(() => appConfiguration.saveAppModes(model.appMode))
+          .thenAnswer((_) async {});
+      when(() => appModulesServices.save(model.modules))
+          .thenAnswer((_) async {});
+      when(() => analytics.setProperties(model.analyticsProps))
+          .thenAnswer((_) => analyticsDone.future);
+
+      final checking = sut.check();
+      await untilCalled(() => analytics.setProperties(model.analyticsProps));
+      var finished = false;
+      checking.then((_) => finished = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(finished, isFalse);
+      analyticsDone.complete();
+      await checking;
+    });
+
     test('logout waits for an in-flight profile save and removes its data',
         () async {
       final model = AppStateModel.fromJson(
           await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
       when(() => appStateRepository.check())
           .thenAnswer((_) async => right(model));
-      final storage = _MemoryStorage();
+      final storage = _MemoryStorage()
+        ..data['br.com.penhas.appConfigurationModes'] =
+            '{"hasActivedGuardian":true}'
+        ..data['br.com.penhas.appModules'] = '[{"code":"guardian"}]';
       final hive = _MockHive();
       when(() => hive.deleteFromDisk()).thenAnswer((_) async {});
       when(() => hive.deleteBoxFromDisk('escape_manual_tasks'))
@@ -93,6 +122,8 @@ void main() {
       expect((await pending).isLeft(), isTrue);
       await logout;
       expect(storage.data['br.com.penhas.userProfile'], isNull);
+      expect(storage.data['br.com.penhas.appConfigurationModes'], isNull);
+      expect(storage.data['br.com.penhas.appModules'], isNull);
     });
 
     test('a late state response cannot restore a profile after logout',
@@ -137,6 +168,44 @@ void main() {
       expect((await pending).fold((failure) => failure, (_) => null),
           isA<SessionTransitionFailure>());
       expect(storage.data['br.com.penhas.userProfile'], isNull);
+      expect(storage.data['br.com.penhas.appConfigurationModes'], isNull);
+      verifyNever(() => appModulesServices.save(model.modules));
+      verifyNever(() => analytics.setProperties(model.analyticsProps));
+    });
+
+    test('a late update never persists modes modules or analytics', () async {
+      final model = AppStateModel.fromJson(
+          await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
+      final response = Completer<Either<Failure, AppStateEntity>>();
+      final update = UpdateUserProfileEntity();
+      when(() => appStateRepository.update(update))
+          .thenAnswer((_) => response.future);
+      final storage = _MemoryStorage();
+      final configuration = AppConfiguration(storage: storage);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('penhas/evidence');
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final useCase = AppStateUseCase(
+        appStateRepository: appStateRepository,
+        userProfileStore: UserProfileStore(storage: storage),
+        appConfiguration: configuration,
+        appModulesServices: appModulesServices,
+        analytics: analytics,
+      );
+
+      final pending = useCase.update(update);
+      await untilCalled(() => appStateRepository.update(update));
+      await configuration.saveApiToken(token: '');
+      response.complete(right(model));
+
+      expect((await pending).fold((failure) => failure, (_) => null),
+          isA<SessionTransitionFailure>());
+      expect(storage.data['br.com.penhas.userProfile'], isNull);
+      expect(storage.data['br.com.penhas.appConfigurationModes'], isNull);
+      verifyNever(() => appModulesServices.save(model.modules));
+      verifyNever(() => analytics.setProperties(model.analyticsProps));
     });
 
     test('unreadable marker after a successful response cannot persist data',
