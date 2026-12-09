@@ -47,8 +47,12 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   AudioEntity? _playingAudio;
   AudioEntity? _selectingAudioMenu;
   bool _deleting = false;
-  bool get _isVisible =>
-      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
+  bool get _isVisible {
+    if (!mounted) return false;
+    final route = ModalRoute.of(context);
+    return route?.isCurrent == true ||
+        (route?.isActive == true && _selectingAudioMenu != null);
+  }
 
   @override
   void initState() {

@@ -376,10 +376,10 @@ void main() {
 
     test('listener reports a current reload error without an uncaught future',
         () async {
-      final previousConfig = mobx.mainContext.config;
-      mobx.mainContext.config =
-          previousConfig.clone(writePolicy: mobx.ReactiveWritePolicy.always);
-      addTearDown(() => mobx.mainContext.config = previousConfig);
+      final observedErrors = <String?>[];
+      final disposeReaction =
+          mobx.reaction<String?>((_) => sut.errorMessage, observedErrors.add);
+      addTearDown(disposeReaction);
       const nativeEvents = MethodChannel('penhas/evidence/events');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
@@ -402,6 +402,8 @@ void main() {
       ));
       await Future<void>.delayed(const Duration(milliseconds: 20));
       expect(sut.errorMessage, 'Não foi possível atualizar as gravações.');
+      expect(
+          observedErrors, contains('Não foi possível atualizar as gravações.'));
       sut.dispose();
       await updates.close();
     });

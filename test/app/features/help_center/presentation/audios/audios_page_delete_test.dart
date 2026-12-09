@@ -4,6 +4,7 @@ import 'package:dartz/dartz.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:intl/date_symbol_data_local.dart';
+import 'package:mobx/mobx.dart' as mobx;
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/entities/valid_fiel.dart';
 import 'package:penhas/app/core/error/failures.dart';
@@ -126,6 +127,22 @@ void main() {
     expect(find.byTooltip('Mais opções'), findsOneWidget);
     expect(find.text('Esse áudio foi apagado'), findsNothing);
     expect(find.byType(SnackBar), findsOneWidget);
+  });
+
+  testWidgets('playback error is shown while the options sheet is open',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    expect(find.text('Exportar evidências'), findsOneWidget);
+
+    mobx.runInAction(
+        () => controller.errorMessage = 'Não foi possível reproduzir o áudio.');
+    await tester.pump();
+
+    expect(find.text('Não foi possível reproduzir o áudio.'), findsOneWidget);
   });
 
   testWidgets('deleted on server but refresh failed shows an accurate warning',
