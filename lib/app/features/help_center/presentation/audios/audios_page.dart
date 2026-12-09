@@ -47,6 +47,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   AudioEntity? _playingAudio;
   AudioEntity? _selectingAudioMenu;
   bool _deleting = false;
+  bool get _isVisible =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
   @override
   void initState() {
@@ -284,20 +286,20 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
     _deleting = true;
     try {
       await controller.delete(audio);
-      if (!mounted) return;
+      if (!_isVisible) return;
       showSnackBar(
         scaffoldKey: _scaffoldKey,
         message: 'Esse áudio foi apagado',
       );
     } on AudioDeleteRefreshFailure {
-      if (mounted) {
+      if (_isVisible) {
         showSnackBar(
           scaffoldKey: _scaffoldKey,
           message: 'Áudio apagado, mas não foi possível atualizar a lista.',
         );
       }
     } catch (_) {
-      if (mounted && (controller.errorMessage?.isEmpty ?? true)) {
+      if (_isVisible && (controller.errorMessage?.isEmpty ?? true)) {
         showSnackBar(
           scaffoldKey: _scaffoldKey,
           message: 'Não foi possível apagar o áudio. Tente novamente.',

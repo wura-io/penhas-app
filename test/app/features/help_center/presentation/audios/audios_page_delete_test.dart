@@ -160,5 +160,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Esse áudio foi apagado'), findsNothing);
     expect(find.text('Outra rota'), findsOneWidget);
+    Navigator.of(page).pop();
+    await tester.pumpAndSettle();
+    expect(find.text('Esse áudio foi apagado'), findsNothing);
   });
 }
