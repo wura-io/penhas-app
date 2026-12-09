@@ -19,6 +19,11 @@ class CaptureSessionTest {
             assertThrows(IllegalStateException::class.java) {
                 store.confirmedStopped(session, "owner")
             }
+            store.recover()
+            assertEquals("needs_user_action", store.session(session, "owner").state)
+            assertThrows(IllegalStateException::class.java) {
+                store.confirmedStopped(session, "owner")
+            }
         } finally { root.deleteRecursively() }
     }
 
