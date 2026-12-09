@@ -52,6 +52,8 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
 
   @override
   Widget build(BuildContext context) {
+    final diameter = (MediaQuery.textScalerOf(context).scale(35) * 4.5)
+        .clamp(200.0, double.infinity);
     final status = widget.audioActivity?.status ?? 'starting';
     final canStop =
         ['recording', 'paused', 'interrupted', 'resuming'].contains(status);
@@ -76,72 +78,79 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
         // `e2e/maestro` flows would only see this label.
         onTap: () => widget.onPressed?.call(),
         explicitChildNodes: true,
-        child: InkWell(
-          excludeFromSemantics: true,
-          onTap: () => widget.onPressed?.call(),
-          child: Ink(
-            width: 200,
-            height: 200,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              color: DesignSystemColors.easterPurple,
-              boxShadow: status != 'recording'
-                  ? []
-                  : [
-                      for (int i = 1; i <= 5; i++)
-                        BoxShadow(
-                          color: DesignSystemColors.easterPurple.withValues(
-                              alpha: _animationController.value / 2),
-                          spreadRadius: i * _animation.value as double,
-                        )
-                    ],
-            ),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: <Widget>[
-                Icon(
-                  canStop ? Icons.stop : Icons.mic,
-                  color: Colors.white,
-                  size: 42,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            InkWell(
+              excludeFromSemantics: true,
+              onTap: () => widget.onPressed?.call(),
+              child: Ink(
+                width: diameter,
+                height: diameter,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  color: DesignSystemColors.bluishPurple,
+                  boxShadow: status != 'recording'
+                      ? []
+                      : [
+                          for (int i = 1; i <= 5; i++)
+                            BoxShadow(
+                              color: DesignSystemColors.easterPurple.withValues(
+                                  alpha: _animationController.value / 2),
+                              spreadRadius: i * _animation.value as double,
+                            )
+                        ],
                 ),
-                if (canStop)
-                  const ExcludeSemantics(
-                    child: Text('Parar gravação',
-                        style: TextStyle(color: Colors.white, fontSize: 14)),
-                  ),
-                Semantics(
-                  container: true,
-                  identifier: 'audio-duration',
-                  child: Text(
-                    widget.audioActivity?.time ?? '',
-                    style: const TextStyle(
-                      fontFamily: 'Lato',
-                      fontSize: 35.0,
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: <Widget>[
+                    Icon(
+                      canStop ? Icons.stop : Icons.mic,
                       color: Colors.white,
-                      fontWeight: FontWeight.normal,
+                      size: 42,
                     ),
-                  ),
+                    if (canStop)
+                      const ExcludeSemantics(
+                        child: Text('Parar gravação',
+                            style:
+                                TextStyle(color: Colors.white, fontSize: 14)),
+                      ),
+                    Semantics(
+                      container: true,
+                      identifier: 'audio-duration',
+                      child: Text(
+                        widget.audioActivity?.time ?? '',
+                        style: const TextStyle(
+                          fontFamily: 'Lato',
+                          fontSize: 35.0,
+                          color: Colors.white,
+                          fontWeight: FontWeight.normal,
+                        ),
+                      ),
+                    ),
+                  ],
                 ),
-                Semantics(
-                  container: true,
-                  identifier: 'audio-state-$status',
-                  liveRegion: true,
-                  child: Text(label,
-                      textAlign: TextAlign.center,
-                      style:
-                          const TextStyle(color: Colors.white, fontSize: 14)),
-                ),
-                if ((widget.audioActivity?.gapCount ?? 0) > 0)
-                  Text(
-                    widget.audioActivity!.gapCount == 1
-                        ? '1 lacuna na gravação'
-                        : '${widget.audioActivity!.gapCount} lacunas na gravação',
-                    textAlign: TextAlign.center,
-                    style: const TextStyle(color: Colors.white, fontSize: 12),
-                  ),
-              ],
+              ),
             ),
-          ),
+            Semantics(
+              container: true,
+              identifier: 'audio-state-$status',
+              liveRegion: true,
+              child: Text(label,
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      color: DesignSystemColors.darkIndigo, fontSize: 14)),
+            ),
+            if ((widget.audioActivity?.gapCount ?? 0) > 0)
+              Text(
+                widget.audioActivity!.gapCount == 1
+                    ? '1 lacuna na gravação'
+                    : '${widget.audioActivity!.gapCount} lacunas na gravação',
+                textAlign: TextAlign.center,
+                style: const TextStyle(
+                    color: DesignSystemColors.darkIndigo, fontSize: 12),
+              ),
+          ],
         ),
       ),
     );

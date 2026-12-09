@@ -3,6 +3,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/audio_record_controls.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
+import 'package:penhas/app/shared/design_system/colors.dart';
 import 'package:penhas/app/shared/utils/date_time_format.dart';
 
 /// The Maestro flows in `e2e/maestro/` select these identifiers, so each one
@@ -53,22 +54,64 @@ void main() {
     handle.dispose();
   });
 
-  testWidgets('recording shows the square stop and invokes its action',
+  testWidgets('active states show stop and stopped state shows close',
       (tester) async {
     var stops = 0;
+    final handle = tester.ensureSemantics();
+    for (final status in ['recording', 'paused', 'interrupted', 'resuming']) {
+      await tester.pumpWidget(MaterialApp(
+        home: Scaffold(
+          body: SoundRecordWidget(
+            audioActivity: AudioActivity('00:05:50', 0, status: status),
+            onPressed: () => stops++,
+          ),
+        ),
+      ));
+      expect(find.byIcon(Icons.stop), findsOneWidget);
+      expect(find.byIcon(Icons.mic), findsNothing);
+      expect(find.text('Parar gravação'), findsOneWidget);
+      expect(
+          tester.getSemantics(find.bySemanticsIdentifier('audio-stop')),
+          matchesSemantics(
+              identifier: 'audio-stop',
+              label: 'Parar gravação',
+              isButton: true,
+              hasTapAction: true));
+      await tester.tap(find.text('Parar gravação'));
+    }
+    expect(stops, 4);
+    await show(tester, 'stopped');
+    expect(find.byIcon(Icons.mic), findsOneWidget);
+    expect(find.text('Parar gravação'), findsNothing);
+    expect(
+        tester.getSemantics(find.bySemanticsIdentifier('audio-stop')),
+        matchesSemantics(
+            identifier: 'audio-stop',
+            label: 'Fechar gravação',
+            isButton: true,
+            hasTapAction: true));
+    handle.dispose();
+  });
+
+  testWidgets('stop control is readable and status fits at 200% text size',
+      (tester) async {
     await tester.pumpWidget(MaterialApp(
       home: Scaffold(
-        body: SoundRecordWidget(
-          audioActivity: AudioActivity('00:05:50', 0, status: 'recording'),
-          onPressed: () => stops++,
+        body: MediaQuery(
+          data: const MediaQueryData(textScaler: TextScaler.linear(2)),
+          child: SoundRecordWidget(
+            audioActivity: AudioActivity('00:05:50', 0,
+                status: 'interrupted', gapCount: 2),
+          ),
         ),
       ),
     ));
-    expect(find.byIcon(Icons.stop), findsOneWidget);
-    expect(find.byIcon(Icons.mic), findsNothing);
-    expect(find.text('Parar gravação'), findsOneWidget);
-    await tester.tap(find.text('Parar gravação'));
-    expect(stops, 1);
+    expect(tester.takeException(), isNull);
+    expect(find.text('Gravação interrompida'), findsOneWidget);
+    expect(find.text('2 lacunas na gravação'), findsOneWidget);
+    final ink = tester.widget<Ink>(find.byType(Ink));
+    expect((ink.decoration! as BoxDecoration).color,
+        DesignSystemColors.bluishPurple);
   });
 
   testWidgets('renames the state node when the native state changes',

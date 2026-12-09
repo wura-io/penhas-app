@@ -98,12 +98,9 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              SizedBox(
-                height: 280,
-                child: SoundRecordWidget(
-                  audioActivity: _audioActivity,
-                  onPressed: () async => controller.stopAudioRecord(),
-                ),
+              SoundRecordWidget(
+                audioActivity: _audioActivity,
+                onPressed: () async => controller.stopAudioRecord(),
               ),
               AudioRecordControls(
                 activity: _audioActivity,
