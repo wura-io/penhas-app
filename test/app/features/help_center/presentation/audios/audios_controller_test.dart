@@ -1,6 +1,8 @@
 import 'dart:async';
 
+import 'package:background_downloader/background_downloader.dart';
 import 'package:dartz/dartz.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/entities/valid_fiel.dart';
@@ -25,6 +27,7 @@ class MockAudioSyncManager extends Mock implements IAudioSyncManager {}
 class AudioEntityFake extends Fake implements AudioEntity {}
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
   late MockAudiosRepository audiosRepository;
   late MockAudioPlayServices audioPlayServices;
   late MockAudioSyncManager audioSyncManager;
@@ -153,6 +156,98 @@ void main() {
       oldPending.complete([]);
       await older;
       expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('a superseded failing pending lookup cannot fail the deletion',
+        () async {
+      final stalePending = Completer<List<Map<String, String>>>();
+      var calls = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer(
+          (_) => ++calls == 1 ? stalePending.future : Future.value([]));
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      await sut.loadPage();
+      stalePending.completeError(StateError('stale native queue'));
+      await deletion;
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('delete waits for replacement reload rather than reporting failure',
+        () async {
+      final stalePending = Completer<List<Map<String, String>>>();
+      final currentPending = Completer<List<Map<String, String>>>();
+      var calls = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer(
+          (_) => ++calls == 1 ? stalePending.future : currentPending.future);
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      final replacement = sut.loadPage();
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      stalePending.complete([]);
+      currentPending.complete([]);
+      await replacement;
+      await deletion;
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('server list is published even if local pending lookup fails',
+        () async {
+      sut.currentState = AudiosState.loaded([
+        AudioPlayTileEntity(
+          audio: audioReference,
+          description: '',
+          onPlayAudio: (_) {},
+          onActionSheet: (_) {},
+        )
+      ], '');
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+      when(() => audioSyncManager.pendingUploads())
+          .thenThrow(StateError('local queue unavailable'));
+
+      await expectLater(sut.delete(audioReference),
+          throwsA(isA<AudioDeleteRefreshFailure>()));
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('listener reports a current reload error without an uncaught future',
+        () async {
+      const nativeEvents = MethodChannel('penhas/evidence/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(nativeEvents, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(nativeEvents, null));
+      final updates = StreamController<TaskUpdate>.broadcast();
+      when(() => audioSyncManager.updates).thenAnswer((_) => updates.stream);
+      when(() => audioPlayServices.dispose()).thenAnswer((_) async {});
+      when(() => audioSyncManager.pendingUploads())
+          .thenThrow(StateError('local queue unavailable'));
+      sut.initUpdatesListener();
+
+      updates.add(TaskStatusUpdate(
+        UploadTask(
+          taskId: 'audio-upload',
+          filename: 'audio.aac',
+          url: 'https://example.test/upload',
+        ),
+        TaskStatus.complete,
+      ));
+      await Future<void>.delayed(const Duration(milliseconds: 20));
+      expect(sut.errorMessage, 'Não foi possível atualizar as gravações.');
+      sut.dispose();
+      await updates.close();
     });
 
     test('a successful delete with failed reload reports incomplete refresh',

@@ -48,6 +48,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
   int _loadVersion = 0;
+  Future<bool>? _latestReload;
 
   @observable
   ObservableFuture<Either<Failure, AudioModel>>? _fetchProgress;
@@ -97,18 +98,28 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   @action
   Future<void> loadPage() async => _reloadPage();
 
-  Future<bool> _reloadPage() async {
+  Future<bool> _reloadPage() {
     final version = ++_loadVersion;
-    errorMessage = '';
-    _fetchProgress = ObservableFuture(_audiosRepository.fetch());
+    return _latestReload = _loadForVersion(version);
+  }
 
-    final Either<Failure, AudioModel> response = await _fetchProgress!;
-    if (version != _loadVersion) return false;
-    await response.fold(
-      (failure) => handleLoadPageError(failure, version),
-      (session) => handleLoadSession(session, version),
-    );
-    return version == _loadVersion && response.isRight();
+  Future<bool> _loadForVersion(int version) async {
+    try {
+      errorMessage = '';
+      _fetchProgress = ObservableFuture(_audiosRepository.fetch());
+
+      final Either<Failure, AudioModel> response = await _fetchProgress!;
+      if (version != _loadVersion) return _latestReload!;
+      await response.fold(
+        (failure) => handleLoadPageError(failure, version),
+        (session) => handleLoadSession(session, version),
+      );
+      if (version != _loadVersion) return _latestReload!;
+      return response.isRight();
+    } catch (_) {
+      if (version != _loadVersion) return _latestReload!;
+      rethrow;
+    }
   }
 
   @action
@@ -138,7 +149,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     _nativeSubscription ??= PenhasNativeAudio().events.listen((event) {
       if (['upload', 'chunkFinalized', 'signedUpload']
           .contains(event['type'])) {
-        loadPage();
+        _refreshFromListener();
       }
     });
     // Listen via the manager's broadcast re-emit — NOT FileDownloader().updates
@@ -151,10 +162,16 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       if (update is TaskStatusUpdate) {
         if (update.status == TaskStatus.complete ||
             update.status == TaskStatus.failed) {
-          loadPage();
+          _refreshFromListener();
         }
       }
     });
+  }
+
+  void _refreshFromListener() {
+    unawaited(loadPage().catchError((Object _, StackTrace __) {
+      errorMessage = 'Não foi possível atualizar as gravações.';
+    }));
   }
 
   void dispose() {
@@ -169,7 +186,15 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     final List<AudioPlayTileEntity> audios =
         session.audioList.map((e) => buildTile(e)).toList();
 
-    final pending = await _audioSyncManager.pendingUploads();
+    final List<Map<String, String>> pending;
+    try {
+      pending = await _audioSyncManager.pendingUploads();
+    } catch (_) {
+      if (version == _loadVersion) {
+        currentState = AudiosState.loaded(audios, session.message);
+      }
+      rethrow;
+    }
     if (version != _loadVersion) return;
     final optimisticTiles = pending.map(buildPendingTile).toList();
 
