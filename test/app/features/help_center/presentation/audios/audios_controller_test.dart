@@ -234,6 +234,41 @@ void main() {
       }
     });
 
+    test('pull refresh finishes after a replacement without stale queue data',
+        () async {
+      final stalePending = Completer<List<Map<String, String>>>();
+      var reads = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
+        if (++reads == 1) return stalePending.future;
+        return Future.value([]);
+      });
+      final staleRefresh = sut.loadPage();
+      await untilCalled(() => audioSyncManager.pendingUploads());
+      final replacement = sut.loadPage();
+      await replacement;
+
+      try {
+        await expectLater(
+            staleRefresh.timeout(const Duration(milliseconds: 200)), completes);
+      } finally {
+        stalePending.complete([]);
+        await staleRefresh;
+      }
+    });
+
+    test('delete resolving after disposal starts no new reload', () async {
+      final pendingDelete = Completer<Either<Failure, ValidField>>();
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) => pendingDelete.future);
+      when(() => audioPlayServices.dispose()).thenAnswer((_) async {});
+      final deletion = sut.delete(audioReference);
+      sut.dispose();
+      pendingDelete.complete(right(const ValidField(message: '')));
+
+      await expectLater(deletion, throwsA(isA<AudioDeleteRefreshFailure>()));
+      verifyNever(() => audiosRepository.fetch());
+    });
+
     test('failed queue read preserves previously shown pending upload tiles',
         () async {
       var reads = 0;
@@ -255,6 +290,30 @@ void main() {
       final tiles = loadedTiles(sut.currentState);
       expect(tiles, hasLength(1));
       expect(tiles.first.uploadStatus, TileUploadStatus.actionRequired);
+    });
+
+    test('successful empty queue read clears stale pending fallback', () async {
+      var reads = 0;
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) async {
+        if (++reads == 1) {
+          return [
+            {'taskId': 'old-pending', 'status': 'action_required'}
+          ];
+        }
+        if (reads == 2) return [];
+        throw StateError('queue unavailable');
+      });
+      await sut.loadPage();
+      expect(loadedTiles(sut.currentState).first.uploadStatus,
+          TileUploadStatus.actionRequired);
+      when(() => audiosRepository.fetch())
+          .thenAnswer((_) async => left(ServerFailure()));
+      await sut.loadPage();
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) async => right(const AudioModel(audioList: [], message: '')));
+
+      await sut.loadPage();
+      expect(loadedTiles(sut.currentState), isEmpty);
     });
 
     test('server list is published even if local pending lookup fails',

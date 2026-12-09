@@ -100,9 +100,11 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @action
   Future<void> loadPage() async {
+    if (_disposed) return;
     final version = _loadVersion + 1;
     try {
-      await _reloadPage();
+      _reloadPage();
+      await _awaitLatestReload();
     } catch (_) {
       if (!_disposed && version == _loadVersion) {
         errorMessage = 'Não foi possível atualizar as gravações.';
@@ -111,6 +113,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   }
 
   Future<bool> _reloadPage() {
+    if (_disposed) throw StateError('Audios controller was disposed');
     final previous = _superseded;
     _superseded = Completer<void>();
     final version = ++_loadVersion;
@@ -123,10 +126,18 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     final replaced = Object();
     while (true) {
       if (_disposed) return false;
-      final outcome = await Future.any<Object>([
-        _latestReload!.then<Object>((value) => value),
-        _superseded!.future.then<Object>((_) => replaced),
-      ]);
+      final version = _loadVersion;
+      late final Object outcome;
+      try {
+        outcome = await Future.any<Object>([
+          _latestReload!.then<Object>((value) => value),
+          _superseded!.future.then<Object>((_) => replaced),
+        ]);
+      } catch (_) {
+        if (version != _loadVersion) continue;
+        rethrow;
+      }
+      if (version != _loadVersion) continue;
       if (identical(outcome, replaced)) continue;
       return outcome as bool;
     }
@@ -250,9 +261,10 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     final message = mapFailureMessage(failure);
     final pending = await _audioSyncManager.pendingUploads();
     if (version != _loadVersion) return;
+    final optimisticTiles = pending.map(buildPendingTile).toList();
+    _lastPendingTiles = optimisticTiles;
     if (pending.isNotEmpty) {
-      currentState =
-          AudiosState.loaded(pending.map(buildPendingTile).toList(), message);
+      currentState = AudiosState.loaded(optimisticTiles, message);
       return;
     }
     currentState = AudiosState.error(message);
