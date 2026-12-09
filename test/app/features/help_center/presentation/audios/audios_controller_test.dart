@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -206,7 +208,8 @@ void main() {
           return right(playable.audio);
         });
         when(() => audioPlayServices.pause()).thenAnswer((_) async {});
-        when(() => audioPlayServices.resume()).thenAnswer((_) async {});
+        when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .thenAnswer((_) async {});
 
         playable.onPlayAudio(playable.audio);
         await Future<void>.delayed(Duration.zero);
@@ -218,7 +221,8 @@ void main() {
         playable.onPlayAudio(playable.audio);
         await Future<void>.delayed(Duration.zero);
         expect(sut.playingAudioState, AudioPlaying.playing(playable.audio));
-        verify(() => audioPlayServices.resume()).called(1);
+        verify(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .called(1);
         verify(() => audioPlayServices.start(any(),
             onFinished: any(named: 'onFinished'))).called(1);
         finished();
@@ -227,6 +231,172 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         verify(() => audioPlayServices.start(any(),
             onFinished: any(named: 'onFinished'))).called(1);
+      });
+
+      test('failed replacement keeps paused source resumable', () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        final audio = playable.audio;
+        final other = AudioEntity(
+          id: 'other',
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: true,
+          isRequested: false,
+          isRequestGranted: false,
+        );
+        when(() => audioPlayServices.start(any(),
+                onFinished: any(named: 'onFinished')))
+            .thenAnswer((invocation) async {
+          final audio = invocation.positionalArguments.first as AudioEntity;
+          return audio.id == other.id
+              ? left(FileSystemFailure())
+              : right(audio);
+        });
+        when(() => audioPlayServices.pause()).thenAnswer((_) async {});
+        when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .thenAnswer((_) async {});
+
+        playable.onPlayAudio(audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(other);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(audio);
+        await Future<void>.delayed(Duration.zero);
+
+        verify(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .called(1);
+        verify(() => audioPlayServices.start(audio,
+            onFinished: any(named: 'onFinished'))).called(1);
+      });
+
+      test('tap on A during B loading cannot pause B when it starts', () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        final audio = playable.audio;
+        final other = AudioEntity(
+          id: 'other',
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: true,
+          isRequested: false,
+          isRequestGranted: false,
+        );
+        final loading = Completer<Either<Failure, AudioEntity>>();
+        when(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished'))).thenAnswer((invocation) {
+          final audio = invocation.positionalArguments.first as AudioEntity;
+          return audio.id == other.id
+              ? loading.future
+              : Future.value(right(audio));
+        });
+        when(() => audioPlayServices.pause()).thenAnswer((_) async {});
+
+        playable.onPlayAudio(audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(other);
+        playable.onPlayAudio(audio);
+        loading.complete(right(other));
+        await Future<void>.delayed(Duration.zero);
+
+        verifyNever(() => audioPlayServices.pause());
+        expect(sut.playingAudioState, AudioPlaying.playing(other));
+      });
+
+      test('a late pause cannot overwrite a newer source', () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        final other = AudioEntity(
+            id: 'other',
+            audioDuration: '1s',
+            createdAt: DateTime(2026),
+            canPlay: true,
+            isRequested: false,
+            isRequestGranted: false);
+        final pausing = Completer<void>();
+        when(() => audioPlayServices.start(any(),
+                onFinished: any(named: 'onFinished')))
+            .thenAnswer((invocation) async =>
+                right(invocation.positionalArguments.first as AudioEntity));
+        when(() => audioPlayServices.pause()).thenAnswer((_) => pausing.future);
+
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        playable.onPlayAudio(other);
+        await Future<void>.delayed(Duration.zero);
+        verifyNever(() => audioPlayServices.start(other,
+            onFinished: any(named: 'onFinished')));
+        pausing.complete();
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(other);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, AudioPlaying.playing(other));
+      });
+
+      test('completion during resume is not overwritten by resumed state',
+          () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        late OnFinished finished;
+        when(() => audioPlayServices.start(any(),
+                onFinished: any(named: 'onFinished')))
+            .thenAnswer((invocation) async {
+          finished = invocation.namedArguments[#onFinished] as OnFinished;
+          return right(playable.audio);
+        });
+        when(() => audioPlayServices.pause()).thenAnswer((_) async {});
+        when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .thenAnswer((_) async {
+          finished();
+        });
+
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sut.playingAudioState, const AudioPlaying.none());
+      });
+
+      test('asynchronous resume error is shown and source can be retried',
+          () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        when(() => audioPlayServices.start(any(),
+                onFinished: any(named: 'onFinished')))
+            .thenAnswer((_) async => right(playable.audio));
+        when(() => audioPlayServices.pause()).thenAnswer((_) async {});
+        late OnPlaybackError reject;
+        when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .thenAnswer((invocation) async {
+          reject = invocation.namedArguments[#onError] as OnPlaybackError;
+        });
+
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, AudioPlaying.playing(playable.audio));
+        reject(StateError('decoder failed'));
+
+        expect(sut.playingAudioState, const AudioPlaying.none());
+        expect(sut.errorMessage, 'Não foi possível retomar o áudio.');
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .called(2);
       });
 
       test('playing a downloadable audio starts the player and flips state',

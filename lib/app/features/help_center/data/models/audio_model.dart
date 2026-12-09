@@ -28,13 +28,14 @@ class _AudioModelParseData {
     final meta = json['meta'] as Map<String, dynamic>;
     final data = json['data'] as Map<String, dynamic>;
 
-    final canPlay =
+    final id = data['event_id'];
+    final canPlay = id is String &&
+        id.isNotEmpty &&
         (int.tryParse(meta['download_granted'].toString()) ?? 0) == 1;
     final isRequested =
         (int.tryParse(meta['requested_by_user'].toString()) ?? 0) == 1;
     final isRequestGranted =
         (int.tryParse(meta['request_granted'].toString()) ?? 0) == 1;
-    final id = data['event_id'];
     final createdAt = _AudioModelParseData.parseDate(
       data['last_cliente_created_at'] as String,
     );

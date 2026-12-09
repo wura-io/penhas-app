@@ -8,6 +8,27 @@ void main() {
   setUp(() {});
 
   group('AudioModel', () {
+    test('a granted download without an event ID is not playable', () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final rows = json['rows'] as List<dynamic>;
+      final first = rows.first as Map<String, dynamic>;
+      (first['data'] as Map<String, dynamic>)['event_id'] = null;
+      final parsed = AudioModel.fromJson(json).audioList.first;
+
+      expect(parsed.id, isNull);
+      expect(parsed.canPlay, isFalse);
+      expect(
+          parsed,
+          AudioEntity(
+            id: null,
+            audioDuration: parsed.audioDuration,
+            createdAt: parsed.createdAt,
+            canPlay: false,
+            isRequested: parsed.isRequested,
+            isRequestGranted: parsed.isRequestGranted,
+          ));
+    });
+
     test('should return a valid list of AudioEntity from a valid Json',
         () async {
       // arrange

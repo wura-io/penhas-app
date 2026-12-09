@@ -21,9 +21,9 @@ class AudioEntity extends Equatable {
 
   @override
   List<Object?> get props => [
-        id!,
-        audioDuration!,
-        createdAt!,
+        id,
+        audioDuration,
+        createdAt,
         canPlay,
         isRequested,
         isRequestGranted,

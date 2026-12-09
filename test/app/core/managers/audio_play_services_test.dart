@@ -66,6 +66,39 @@ void main() {
     verifyNever(() => nativePlayer.play());
   });
 
+  test('cache failure for B preserves natural completion of playing A',
+      () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(other))
+        .thenAnswer((_) async => left(FileSystemFailure()));
+    var finished = 0;
+    expect((await player.start(audio, onFinished: () => finished++)).isRight(),
+        isTrue);
+    expect((await player.start(other)).isLeft(), isTrue);
+
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
+  test('failed pause leaves the natural completion callback active', () async {
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    when(() => nativePlayer.pause())
+        .thenThrow(StateError('player kept playing'));
+
+    await expectLater(player.pause(), throwsStateError);
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
   test('pause keeps the source and only finishing resumed playback notifies',
       () async {
     var finished = 0;
@@ -87,6 +120,26 @@ void main() {
     resumed.complete();
     await Future<void>.delayed(Duration.zero);
     expect(finished, 1);
+  });
+
+  test('asynchronous resume rejection is not reported as natural completion',
+      () async {
+    when(() => nativePlayer.pause()).thenAnswer((_) async {
+      completion.complete();
+    });
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    await player.pause();
+    final resumed = Completer<void>();
+    when(() => nativePlayer.play()).thenAnswer((_) => resumed.future);
+
+    Object? playbackError;
+    await player.resume(onError: (error) => playbackError = error);
+    resumed.completeError(StateError('decoder rejected resume'));
+    await Future<void>.delayed(Duration.zero);
+
+    expect(finished, 0);
+    expect(playbackError, isA<StateError>());
   });
 
   test('switching audio ignores completion of the previous source', () async {

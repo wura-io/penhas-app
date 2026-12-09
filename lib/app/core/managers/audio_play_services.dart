@@ -10,6 +10,7 @@ import '../error/failures.dart';
 import 'audio_sync_manager.dart';
 
 typedef OnFinished = void Function();
+typedef OnPlaybackError = void Function(Object error);
 
 abstract class IAudioPlayServices {
   Future<Either<Failure, AudioEntity>> start(
@@ -17,7 +18,7 @@ abstract class IAudioPlayServices {
     OnFinished? onFinished,
   });
   Future<void> pause();
-  Future<void> resume();
+  Future<void> resume({OnPlaybackError? onError});
   Future<void> dispose();
 }
 
@@ -31,6 +32,7 @@ class AudioPlayServices implements IAudioPlayServices {
   final AudioPlayer _player;
   final _staging = <Directory>{};
   int _generation = 0;
+  int _loadGeneration = 0;
   bool _disposed = false;
   OnFinished? _onFinished;
 
@@ -38,15 +40,16 @@ class AudioPlayServices implements IAudioPlayServices {
   Future<Either<Failure, AudioEntity>> start(AudioEntity audio,
       {OnFinished? onFinished}) async {
     if (_disposed) return left(FileSystemFailure());
-    final generation = ++_generation;
-    _onFinished = null;
+    final loadGeneration = ++_loadGeneration;
     final cached = await _audioSyncManager.cache(audio);
     return cached.fold((failure) => left(failure), (file) async {
       Directory? directory;
       try {
-        if (_disposed || generation != _generation) {
+        if (_disposed || loadGeneration != _loadGeneration) {
           return left(FileSystemFailure());
         }
+        final generation = ++_generation;
+        _onFinished = null;
         await _player.stop();
         if (_disposed || generation != _generation) {
           return left(FileSystemFailure());
@@ -98,22 +101,36 @@ class AudioPlayServices implements IAudioPlayServices {
   @override
   Future<void> pause() async {
     if (_disposed) return;
+    final previousGeneration = _generation;
     ++_generation;
-    await _player.pause();
+    try {
+      await _player.pause();
+    } catch (_) {
+      if (!_disposed && _generation == previousGeneration + 1) {
+        _generation = previousGeneration;
+      }
+      rethrow;
+    }
   }
 
   @override
-  Future<void> resume() async {
+  Future<void> resume({OnPlaybackError? onError}) async {
     if (_disposed) return;
-    _play(++_generation);
+    _play(++_generation, onError: onError);
   }
 
-  void _play(int generation) {
+  void _play(int generation, {OnPlaybackError? onError}) {
     unawaited(_player.play().then((_) {
       if (!_disposed && generation == _generation) _onFinished?.call();
     }).catchError((Object error, StackTrace stack) {
       logError(error, stack);
-      if (!_disposed && generation == _generation) _onFinished?.call();
+      if (!_disposed && generation == _generation) {
+        if (onError != null) {
+          onError(error);
+        } else {
+          _onFinished?.call();
+        }
+      }
     }));
   }
 

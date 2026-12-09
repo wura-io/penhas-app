@@ -40,6 +40,8 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   final IAudiosRepository _audiosRepository;
   final IAudioSyncManager _audioSyncManager;
   AudioEntity? _pausedAudio;
+  bool _playbackFinished = false;
+  bool _playbackBusy = false;
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
 
@@ -169,6 +171,16 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   }
 
   Future<void> requestAudio(AudioEntity audio) async {
+    if (_playbackBusy) return;
+    _playbackBusy = true;
+    try {
+      await _performAudioRequest(audio);
+    } finally {
+      _playbackBusy = false;
+    }
+  }
+
+  Future<void> _performAudioRequest(AudioEntity audio) async {
     errorMessage = '';
 
     final bool isRequestRequired = !audio.canPlay && !audio.isRequested;
@@ -194,25 +206,39 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
       }
       if (audio.id != null && _pausedAudio?.id == audio.id) {
         try {
-          await _audioPlayer.resume();
-          _pausedAudio = null;
-          playingAudioState = AudioPlaying.playing(audio);
+          await _audioPlayer.resume(onError: (_) {
+            _pausedAudio = audio;
+            playingAudioState = const AudioPlaying.none();
+            errorMessage = 'Não foi possível retomar o áudio.';
+          });
+          if (!_playbackFinished) {
+            _pausedAudio = null;
+            playingAudioState = AudioPlaying.playing(audio);
+          }
         } catch (_) {
           errorMessage = 'Não foi possível retomar o áudio.';
         }
         return;
       }
-      _pausedAudio = null;
+      var finished = false;
       final playingAudio = await _audioPlayer.start(
         audio,
         onFinished: () {
+          finished = true;
+          _playbackFinished = true;
           _pausedAudio = null;
           playingAudioState = const AudioPlaying.none();
         },
       );
       playingAudio.fold(
         (failure) => errorMessage = mapFailureMessage(failure),
-        (r) => playingAudioState = AudioPlaying.playing(r),
+        (r) {
+          if (!finished) {
+            _playbackFinished = false;
+            _pausedAudio = null;
+            playingAudioState = AudioPlaying.playing(r);
+          }
+        },
       );
     }
   }
