@@ -278,12 +278,12 @@ final class NativeAudio {
     }
 
     func stopConfirmed(session: String) throws -> [String: Any] {
-        guard let credentials = try Credentials.load() else { throw StoreError.invalid }
-        let store = try environment()
         if let capture {
-            guard try capture.snapshot().id == session else { throw StoreError.invalid }
+            guard capture.id == session else { throw StoreError.invalid }
             try stop()
         }
+        guard let credentials = try Credentials.load() else { throw StoreError.invalid }
+        let store = try environment()
         return try store.confirmStop(session, owner: credentials.owner).channelState
     }
 
