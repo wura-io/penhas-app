@@ -152,10 +152,13 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
 extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   Future<void> handleLoadSession(AudioModel session) async {
-    final List<AudioPlayTileEntity> audios =
-        session.audioList.map((e) => buildTile(e)).toList();
-
     final pending = await _audioSyncManager.pendingUploads();
+    for (final audio in session.audioList) {
+      if (audio.isRequested || audio.canPlay) {
+        _requestedAccess.remove(audio.id);
+      }
+    }
+    final audios = session.audioList.map(buildTile).toList();
     final optimisticTiles = pending.map(buildPendingTile).toList();
 
     currentState = AudiosState.loaded(
@@ -196,7 +199,10 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
               ], message),
               orElse: () => currentState,
             );
-            actionSheetState = AudioTileAction.notice(session.message!);
+            actionSheetState = AudioTileAction.notice(
+                session.message?.trim().isNotEmpty == true
+                    ? session.message!
+                    : 'Solicitação enviada');
           },
         );
       } finally {

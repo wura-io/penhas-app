@@ -47,7 +47,10 @@ class AudioPlayServices implements IAudioPlayServices {
   final AudioPlayer _player;
   final _staging = <Directory>{};
   final _preparing = <Directory>{};
+  final _disposedSignal = Completer<void>();
   Future<void> _nativeTail = Future<void>.value();
+  Future<void>? _disposing;
+  bool _nativeReleased = false;
   String? _installedAudioId;
   int _generation = 0;
   int _loadGeneration = 0;
@@ -64,7 +67,10 @@ class AudioPlayServices implements IAudioPlayServices {
     final result = _nativeTail.then((_) => action());
     _nativeTail =
         result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
-    return result;
+    return Future.any<T>([
+      result,
+      _disposedSignal.future.then<T>((_) => throw PlaybackSourceLostFailure()),
+    ]);
   }
 
   @override
@@ -104,6 +110,9 @@ class AudioPlayServices implements IAudioPlayServices {
           return left(FileSystemFailure());
         }
         final copy = await file.copy('${directory.path}/audio.$extension');
+        if (_disposed || loadGeneration != _loadGeneration) {
+          return left(FileSystemFailure());
+        }
         return await _withPlayer<Either<Failure, AudioEntity>>(() async {
           if (_disposed || loadGeneration != _loadGeneration) {
             return left(FileSystemFailure());
@@ -140,19 +149,20 @@ class AudioPlayServices implements IAudioPlayServices {
             return left(PlaybackSourceLostFailure());
           }
           var installing = false;
+          Directory? installedDirectory;
           try {
             installing = true;
             _preparing.remove(directory);
-            _staging.add(directory!);
+            installedDirectory = directory;
+            _staging.add(installedDirectory!);
+            directory = null; // Disposal owns a path handed to the decoder.
             await _player.setFilePath(copy.path);
             _installedAudioId = audio.id;
             if (_disposed || loadGeneration != _loadGeneration) {
               throw PlaybackSourceLostFailure();
             }
-            _staging.add(directory!);
             _onFinished = onFinished;
             _play(generation);
-            directory = null; // The player owns this copy until it stops.
             return right(audio);
           } catch (_) {
             if (_disposed) {
@@ -161,11 +171,11 @@ class AudioPlayServices implements IAudioPlayServices {
               try {
                 await _player.stop();
                 _installedAudioId = null;
+                await cleanupPlaybackStagingDirectory(
+                    installedDirectory!, _staging);
               } catch (error, stack) {
                 logError(error, stack);
                 // The decoder may still hold this path; retain it until dispose.
-                _staging.add(directory!);
-                directory = null;
               }
             }
             rethrow;
@@ -270,27 +280,37 @@ class AudioPlayServices implements IAudioPlayServices {
     }));
   }
 
-  Future<void> _clearStaging({bool includePreparing = false}) async {
-    for (final directory in {
-      ..._staging,
-      if (includePreparing) ..._preparing,
-    }) {
-      if (includePreparing) _staging.add(directory);
+  Future<void> _clearStaging() async {
+    for (final directory in _staging.toList()) {
       await cleanupPlaybackStagingDirectory(directory, _staging);
     }
   }
 
   @override
-  Future<void> dispose() async {
-    if (_disposed) return;
-    _disposed = true;
-    ++_loadGeneration;
-    ++_generation;
-    _onFinished = null;
-    try {
-      await _player.dispose();
-    } finally {
-      await _clearStaging(includePreparing: true);
+  Future<void> dispose() {
+    if (!_disposed) {
+      _disposed = true;
+      _disposedSignal.complete();
+      ++_loadGeneration;
+      ++_generation;
+      _onFinished = null;
     }
+    if (_disposing != null) return _disposing!;
+    late final Future<void> tracked;
+    tracked = (() async {
+      for (final directory in _preparing.toList()) {
+        await cleanupPlaybackStagingDirectory(directory, _preparing);
+      }
+      if (!_nativeReleased) {
+        await _player.dispose();
+        _nativeReleased = true;
+      }
+      await _clearStaging();
+    })()
+        .whenComplete(() {
+      if (identical(_disposing, tracked)) _disposing = null;
+    });
+    _disposing = tracked;
+    return tracked;
   }
 }

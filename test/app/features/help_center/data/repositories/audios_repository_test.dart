@@ -97,5 +97,42 @@ void main() {
       // assert
       expect(result, expected);
     });
+
+    test('empty request response is accepted as a successful no-content reply',
+        () async {
+      when(() => apiProvider.post(
+            path: any(named: 'path'),
+            headers: any(named: 'headers'),
+            parameters: any(named: 'parameters'),
+          )).thenAnswer((_) async => '');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect(await sut.requestAccess(audio), right(const ValidField()));
+    });
+
+    test('malformed request response does not confirm access', () async {
+      when(() => apiProvider.post(
+            path: any(named: 'path'),
+            headers: any(named: 'headers'),
+            parameters: any(named: 'parameters'),
+          )).thenAnswer((_) async => '{invalid');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect((await sut.requestAccess(audio)).isLeft(), isTrue);
+    });
   });
 }

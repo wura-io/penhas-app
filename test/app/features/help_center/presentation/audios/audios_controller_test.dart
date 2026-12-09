@@ -783,6 +783,83 @@ void main() {
         expect(loadedTiles(sut.currentState).first.description,
             contains('Aguardando autorização'));
       });
+
+      test('empty successful response confirms access without a message',
+          () async {
+        final first = (jsonData['rows'] as List).first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>;
+        meta['download_granted'] = 0;
+        meta['requested_by_user'] = 0;
+        await sut.loadPage();
+        final tile = loadedTiles(sut.currentState).first;
+        when(() => audiosRepository.requestAccess(any()))
+            .thenAnswer((_) async => right(const ValidField()));
+
+        tile.onPlayAudio(tile.audio);
+        await Future<void>.delayed(Duration.zero);
+
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+        expect(
+            sut.actionSheetState
+                .maybeWhen(notice: (message) => message, orElse: () => null),
+            'Solicitação enviada');
+        tile.onPlayAudio(tile.audio);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audiosRepository.requestAccess(any())).called(1);
+      });
+
+      test('pending reload cannot overwrite access requested during lookup',
+          () async {
+        final first = (jsonData['rows'] as List).first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>;
+        meta['download_granted'] = 0;
+        meta['requested_by_user'] = 0;
+        await sut.loadPage();
+        final tile = loadedTiles(sut.currentState).first;
+        final pending = Completer<List<Map<String, String>>>();
+        final waiting = Completer<void>();
+        when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
+          waiting.complete();
+          return pending.future;
+        });
+        when(() => audiosRepository.requestAccess(any()))
+            .thenAnswer((_) async => right(const ValidField(message: 'ok')));
+
+        final reloading = sut.loadPage();
+        await waiting.future;
+        tile.onPlayAudio(tile.audio);
+        await Future<void>.delayed(Duration.zero);
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+        pending.complete([]);
+        await reloading;
+
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+      });
+
+      test('server-confirmed request releases local marker for later retries',
+          () async {
+        final first = (jsonData['rows'] as List).first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>;
+        meta['download_granted'] = 0;
+        meta['requested_by_user'] = 0;
+        when(() => audiosRepository.requestAccess(any()))
+            .thenAnswer((_) async => right(const ValidField(message: 'ok')));
+        await sut.loadPage();
+        final initial = loadedTiles(sut.currentState).first;
+        initial.onPlayAudio(initial.audio);
+        await Future<void>.delayed(Duration.zero);
+
+        meta['requested_by_user'] = 1;
+        await sut.loadPage();
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+        meta['requested_by_user'] = 0;
+        await sut.loadPage();
+        final retry = loadedTiles(sut.currentState).first;
+        expect(retry.audio.isRequested, isFalse);
+        retry.onPlayAudio(retry.audio);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audiosRepository.requestAccess(any())).called(2);
+      });
     });
   });
 }

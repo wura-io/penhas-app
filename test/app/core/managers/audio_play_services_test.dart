@@ -230,18 +230,214 @@ void main() {
     verifyNever(() => nativePlayer.setFilePath(any()));
   });
 
+  test('late second copy is cleaned even behind a blocked native install',
+      () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final installing = Completer<Duration?>();
+    final installStarted = Completer<void>();
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
+      installStarted.complete();
+      return installing.future;
+    });
+    final source = _File();
+    final handle = _RandomAccessFile();
+    final parent = _Directory();
+    final staged = _Directory();
+    final copyStarted = Completer<void>();
+    final copied = Completer<File>();
+    var exists = true;
+    when(() => sync.cache(other)).thenAnswer((_) async => right(source));
+    when(() => source.open()).thenAnswer((_) async => handle);
+    when(() => handle.read(12)).thenAnswer((_) => cached.readAsBytes());
+    when(() => handle.close()).thenAnswer((_) async {});
+    when(() => source.parent).thenReturn(parent);
+    when(() => parent.createTemp(any())).thenAnswer((_) async => staged);
+    when(() => staged.path).thenReturn('${directory.path}/late-copy');
+    when(() => source.copy(any())).thenAnswer((_) {
+      copyStarted.complete();
+      return copied.future;
+    });
+    when(() => staged.exists()).thenAnswer((_) async => exists);
+    when(() => staged.delete(recursive: true)).thenAnswer((_) async {
+      exists = false;
+      return staged;
+    });
+
+    final first = player.start(audio);
+    await installStarted.future;
+    final second = player.start(other);
+    await copyStarted.future;
+    await player.dispose();
+    expect(exists, isFalse);
+    exists = true; // The in-flight copy recreates the directory.
+    copied.complete(source);
+    try {
+      expect((await second.timeout(const Duration(milliseconds: 200))).isLeft(),
+          isTrue);
+      expect(exists, isFalse);
+      expect((await first.timeout(const Duration(milliseconds: 200))).isLeft(),
+          isTrue);
+    } finally {
+      installing.completeError(StateError('installation canceled'));
+    }
+    verify(() => nativePlayer.setFilePath(any())).called(1);
+  });
+
+  test('a second dispose retries a staging deletion that failed once',
+      () async {
+    final source = _File();
+    final handle = _RandomAccessFile();
+    final parent = _Directory();
+    final staged = _Directory();
+    var exists = true;
+    var deletes = 0;
+    when(() => sync.cache(audio)).thenAnswer((_) async => right(source));
+    when(() => source.open()).thenAnswer((_) async => handle);
+    when(() => handle.read(12)).thenAnswer((_) => cached.readAsBytes());
+    when(() => handle.close()).thenAnswer((_) async {});
+    when(() => source.parent).thenReturn(parent);
+    when(() => parent.createTemp(any())).thenAnswer((_) async => staged);
+    when(() => staged.path).thenReturn('${directory.path}/transient-copy');
+    when(() => source.copy(any())).thenAnswer((_) async => cached);
+    when(() => staged.exists()).thenAnswer((_) async => exists);
+    when(() => staged.delete(recursive: true)).thenAnswer((_) async {
+      if (++deletes == 1) {
+        throw const FileSystemException('temporary directory busy');
+      }
+      exists = false;
+      return staged;
+    });
+
+    expect((await player.start(audio)).isRight(), isTrue);
+    await player.dispose();
+    expect(exists, isTrue);
+    await player.dispose();
+    expect(exists, isFalse);
+    expect(deletes, 2);
+    verify(() => nativePlayer.dispose()).called(1);
+  });
+
+  test('installed copy remains until native disposal confirms release',
+      () async {
+    final installing = Completer<Duration?>();
+    final installStarted = Completer<void>();
+    final nativeDisposal = Completer<void>();
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
+      installStarted.complete();
+      return installing.future;
+    });
+    when(() => nativePlayer.dispose()).thenAnswer((_) => nativeDisposal.future);
+
+    final loading = player.start(audio);
+    await installStarted.future;
+    final staged = File(verify(() => nativePlayer.setFilePath(captureAny()))
+            .captured
+            .single as String)
+        .parent;
+    final disposing = player.dispose();
+    try {
+      expect(
+          (await loading.timeout(const Duration(milliseconds: 200))).isLeft(),
+          isTrue);
+      installing.complete(const Duration(seconds: 1));
+      await Future<void>.delayed(Duration.zero);
+      expect(await staged.exists(), isTrue);
+    } finally {
+      nativeDisposal.complete();
+      await disposing;
+    }
+    expect(await staged.exists(), isFalse);
+  });
+
+  test('queued playback controls cancel before pending installation settles',
+      () async {
+    final installing = Completer<Duration?>();
+    final installStarted = Completer<void>();
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
+      installStarted.complete();
+      return installing.future;
+    });
+    final loading = player.start(audio);
+    await installStarted.future;
+    final pausing =
+        expectLater(player.pause(), throwsA(isA<PlaybackSourceLostFailure>()));
+    final resuming =
+        expectLater(player.resume(), throwsA(isA<PlaybackSourceLostFailure>()));
+
+    await player.dispose();
+    try {
+      await pausing.timeout(const Duration(milliseconds: 200));
+      await resuming.timeout(const Duration(milliseconds: 200));
+      expect(
+          (await loading.timeout(const Duration(milliseconds: 200))).isLeft(),
+          isTrue);
+    } finally {
+      installing.completeError(StateError('late native cancellation'));
+    }
+  });
+
+  test('preparation cleanup does not wait for native disposal', () async {
+    final source = _File();
+    final handle = _RandomAccessFile();
+    final parent = _Directory();
+    final staged = _Directory();
+    final copying = Completer<void>();
+    final copied = Completer<File>();
+    final nativeDisposal = Completer<void>();
+    var exists = true;
+    when(() => sync.cache(audio)).thenAnswer((_) async => right(source));
+    when(() => source.open()).thenAnswer((_) async => handle);
+    when(() => handle.read(12)).thenAnswer((_) => cached.readAsBytes());
+    when(() => handle.close()).thenAnswer((_) async {});
+    when(() => source.parent).thenReturn(parent);
+    when(() => parent.createTemp(any())).thenAnswer((_) async => staged);
+    when(() => staged.path).thenReturn('${directory.path}/in-progress');
+    when(() => source.copy(any())).thenAnswer((_) {
+      copying.complete();
+      return copied.future;
+    });
+    when(() => staged.exists()).thenAnswer((_) async => exists);
+    when(() => staged.delete(recursive: true)).thenAnswer((_) async {
+      exists = false;
+      return staged;
+    });
+    when(() => nativePlayer.dispose()).thenAnswer((_) => nativeDisposal.future);
+
+    final loading = player.start(audio);
+    await copying.future;
+    final disposing = player.dispose();
+    try {
+      await untilCalled(() => nativePlayer.dispose());
+      expect(exists, isFalse);
+    } finally {
+      nativeDisposal.complete();
+      await disposing;
+      copied.complete(source);
+      expect((await loading).isLeft(), isTrue);
+    }
+  });
+
   for (final fails in [false, true]) {
     test(
         'dispose ${fails ? 'fails promptly' : 'finishes promptly'} even if native installation stays pending',
         () async {
       final installing = Completer<Duration?>();
       final started = Completer<void>();
+      var disposeCalls = 0;
       when(() => nativePlayer.setFilePath(any())).thenAnswer((_) {
         started.complete();
         return installing.future;
       });
       when(() => nativePlayer.dispose()).thenAnswer((_) async {
-        if (fails) throw StateError('native dispose failed');
+        if (fails && ++disposeCalls == 1) {
+          throw StateError('native dispose failed');
+        }
       });
 
       final loading = player.start(audio);
@@ -260,12 +456,16 @@ void main() {
           await expectLater(
               disposing.timeout(const Duration(milliseconds: 200)), completes);
         }
-        expect(await staged.exists(), isFalse);
+        expect(
+            (await loading.timeout(const Duration(milliseconds: 200))).isLeft(),
+            isTrue);
+        expect(await staged.exists(), fails);
       } finally {
         installing.completeError(StateError('installation canceled'));
-        expect((await loading).isLeft(), isTrue);
+        await loading;
         await disposing.then<void>((_) {}, onError: (Object _) {});
       }
+      if (fails) await player.dispose();
       verify(() => nativePlayer.stop()).called(1);
       expect(await staged.exists(), isFalse);
     });
