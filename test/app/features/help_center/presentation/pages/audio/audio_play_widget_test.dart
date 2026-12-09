@@ -60,6 +60,30 @@ void main() {
       expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
     });
 
+    testWidgets('granted recording without ID cannot request or play',
+        (tester) async {
+      var taps = 0;
+      final invalid = AudioEntity(
+          id: null,
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: false,
+          isRequested: false,
+          isRequestGranted: false);
+      final tile = AudioPlayTileEntity(
+        audio: invalid,
+        description: 'Gravação indisponível',
+        onPlayAudio: (_) => taps++,
+        onActionSheet: (_) {},
+      );
+
+      await pump(tester, tile);
+      expect(find.byTooltip('Áudio indisponível'), findsOneWidget);
+      final control = tester.widget<IconButton>(find.byType(IconButton).first);
+      expect(control.onPressed, isNull);
+      expect(taps, 0);
+    });
+
     testWidgets('uploading tile shows spinner, progress bar and no controls',
         (tester) async {
       final tile = AudioPlayTileEntity(

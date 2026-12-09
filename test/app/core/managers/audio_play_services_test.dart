@@ -99,6 +99,92 @@ void main() {
     expect(finished, 1);
   });
 
+  test('pausing A cancels a replacement still waiting for B cache', () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final loading = Completer<Either<Failure, File>>();
+    when(() => sync.cache(other)).thenAnswer((_) => loading.future);
+    when(() => nativePlayer.pause()).thenAnswer((_) async {});
+
+    await player.start(audio);
+    final replacement = player.start(other);
+    await player.pause();
+    loading.complete(right(cached));
+
+    expect((await replacement).isLeft(), isTrue);
+    verify(() => nativePlayer.setFilePath(any())).called(1);
+    verify(() => nativePlayer.pause()).called(1);
+  });
+
+  test('resuming paused A cancels a replacement still waiting for B cache',
+      () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final loading = Completer<Either<Failure, File>>();
+    when(() => sync.cache(other)).thenAnswer((_) => loading.future);
+    when(() => nativePlayer.pause()).thenAnswer((_) async {
+      completion.complete();
+    });
+    await player.start(audio);
+    await player.pause();
+    final replacement = player.start(other);
+    final resumed = Completer<void>();
+    when(() => nativePlayer.play()).thenAnswer((_) => resumed.future);
+    await player.resume();
+    loading.complete(right(cached));
+
+    expect((await replacement).isLeft(), isTrue);
+    verify(() => nativePlayer.setFilePath(any())).called(1);
+    resumed.complete();
+  });
+
+  test('decoder failure after stopping A reports loss of the old source',
+      () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(other)).thenAnswer((_) async => right(cached));
+    await player.start(audio);
+    when(() => nativePlayer.setFilePath(any()))
+        .thenThrow(StateError('B cannot be decoded'));
+
+    final result = await player.start(other);
+    result.fold(
+      (failure) => expect(failure, isA<PlaybackSourceLostFailure>()),
+      (_) => fail('B should not play'),
+    );
+    verify(() => nativePlayer.stop()).called(2);
+  });
+
+  test('failed pause delivers completion observed while pause was pending',
+      () async {
+    final pausing = Completer<void>();
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    final pause = player.pause();
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    pausing.completeError(StateError('pause failed'));
+
+    await expectLater(pause, throwsStateError);
+    expect(finished, 1);
+  });
+
   test('pause keeps the source and only finishing resumed playback notifies',
       () async {
     var finished = 0;

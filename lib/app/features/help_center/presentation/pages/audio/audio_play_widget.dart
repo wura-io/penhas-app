@@ -43,14 +43,18 @@ class AudioPlayWidget extends StatelessWidget {
                     IconButton(
                       // Accessibility label so the icon-only control is
                       // reachable by name (tests / screen readers).
-                      tooltip: audioPlay.audio.canPlay
-                          ? (isPlaying ? 'Pausar áudio' : 'Ouvir áudio')
-                          : 'Solicitar áudio',
+                      tooltip: audioPlay.audio.id?.trim().isEmpty ?? true
+                          ? 'Áudio indisponível'
+                          : audioPlay.audio.canPlay
+                              ? (isPlaying ? 'Pausar áudio' : 'Ouvir áudio')
+                              : 'Solicitar áudio',
                       icon: _buildPlayIcone,
                       color: isPlaying
                           ? DesignSystemColors.ligthPurple
                           : DesignSystemColors.charcoalGrey2,
-                      onPressed: () => audioPlay.onPlayAudio(audioPlay.audio),
+                      onPressed: audioPlay.audio.id?.trim().isEmpty ?? true
+                          ? null
+                          : () => audioPlay.onPlayAudio(audioPlay.audio),
                     ),
                     Padding(
                       padding: const EdgeInsets.only(top: 2.0),
@@ -112,7 +116,9 @@ class AudioPlayWidget extends StatelessWidget {
                 child: IconButton(
                   tooltip: 'Mais opções',
                   icon: const Icon(Icons.more_vert),
-                  onPressed: () => audioPlay.onActionSheet(audioPlay.audio),
+                  onPressed: audioPlay.audio.id?.trim().isEmpty ?? true
+                      ? null
+                      : () => audioPlay.onActionSheet(audioPlay.audio),
                 ),
               ),
             )

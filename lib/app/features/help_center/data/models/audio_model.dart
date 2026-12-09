@@ -30,7 +30,7 @@ class _AudioModelParseData {
 
     final id = data['event_id'];
     final canPlay = id is String &&
-        id.isNotEmpty &&
+        id.trim().isNotEmpty &&
         (int.tryParse(meta['download_granted'].toString()) ?? 0) == 1;
     final isRequested =
         (int.tryParse(meta['requested_by_user'].toString()) ?? 0) == 1;
