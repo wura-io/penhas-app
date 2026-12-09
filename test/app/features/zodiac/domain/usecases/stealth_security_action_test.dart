@@ -119,6 +119,20 @@ void main() {
       verify(() => audioServices.dispose()).called(1);
     });
 
+    test('dispose after an explicit stop never repeats the native stop',
+        () async {
+      _configureMock();
+      when(() => audioServices.stop()).thenAnswer((_) async {});
+      when(() => audioServices.dispose()).thenAnswer((_) async {});
+      await stealthSecurityAction.start();
+      await stealthSecurityAction.stop();
+
+      await stealthSecurityAction.dispose();
+
+      verify(() => audioServices.stop()).called(1);
+      verify(() => audioServices.dispose()).called(1);
+    });
+
     test('failed stop during dispose still releases listeners', () async {
       _configureMock();
       when(() => audioServices.stop())
