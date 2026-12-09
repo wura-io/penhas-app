@@ -164,4 +164,24 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('Esse áudio foi apagado'), findsNothing);
   });
+
+  testWidgets('failed deletion does not leave an error on a hidden route',
+      (tester) async {
+    final deleted = Completer<Either<Failure, ValidField>>();
+    when(() => repository.delete(any())).thenAnswer((_) => deleted.future);
+    await openDelete(tester);
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    final page = tester.element(find.byType(AudiosPage));
+    unawaited(Navigator.of(page).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Outra rota')))));
+    await tester.pumpAndSettle();
+
+    deleted.complete(left(ServerFailure()));
+    await tester.pumpAndSettle();
+    Navigator.of(page).pop();
+    await tester.pumpAndSettle();
+
+    expect(find.byType(SnackBar), findsNothing);
+  });
 }

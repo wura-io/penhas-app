@@ -4,6 +4,7 @@ import 'package:background_downloader/background_downloader.dart';
 import 'package:dartz/dartz.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:mobx/mobx.dart' as mobx;
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/entities/valid_fiel.dart';
 import 'package:penhas/app/core/error/failures.dart';
@@ -177,13 +178,39 @@ void main() {
       expect(loadedTiles(sut.currentState), isEmpty);
     });
 
+    test('a stale synchronous fetch error cannot defeat its replacement',
+        () async {
+      final newerStarted = Completer<void>();
+      var fetches = 0;
+      when(() => audiosRepository.fetch()).thenAnswer((_) {
+        if (++fetches == 1) {
+          scheduleMicrotask(() {
+            unawaited(sut.loadPage());
+            newerStarted.complete();
+          });
+          throw StateError('obsolete fetch failed');
+        }
+        return Future.value(
+            right(const AudioModel(audioList: [], message: 'Atualizado')));
+      });
+
+      await sut.loadPage();
+      await newerStarted.future;
+      expect(loadedTiles(sut.currentState), isEmpty);
+      expect(sut.errorMessage, isEmpty);
+    });
+
     test('delete waits for replacement reload rather than reporting failure',
         () async {
       final stalePending = Completer<List<Map<String, String>>>();
       final currentPending = Completer<List<Map<String, String>>>();
+      final currentStarted = Completer<void>();
       var calls = 0;
-      when(() => audioSyncManager.pendingUploads()).thenAnswer(
-          (_) => ++calls == 1 ? stalePending.future : currentPending.future);
+      when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
+        if (++calls == 1) return stalePending.future;
+        currentStarted.complete();
+        return currentPending.future;
+      });
       when(() => audiosRepository.delete(any()))
           .thenAnswer((_) async => right(const ValidField(message: '')));
       when(() => audiosRepository.fetch()).thenAnswer(
@@ -192,7 +219,7 @@ void main() {
       final deletion = sut.delete(audioReference);
       await untilCalled(() => audioSyncManager.pendingUploads());
       final replacement = sut.loadPage();
-      await untilCalled(() => audioSyncManager.pendingUploads());
+      await currentStarted.future;
       stalePending.complete([]);
       var completed = false;
       final settled = deletion.then((_) => completed = true);
@@ -349,6 +376,10 @@ void main() {
 
     test('listener reports a current reload error without an uncaught future',
         () async {
+      final previousConfig = mobx.mainContext.config;
+      mobx.mainContext.config =
+          previousConfig.clone(writePolicy: mobx.ReactiveWritePolicy.always);
+      addTearDown(() => mobx.mainContext.config = previousConfig);
       const nativeEvents = MethodChannel('penhas/evidence/events');
       final messenger =
           TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;

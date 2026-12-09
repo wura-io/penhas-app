@@ -184,6 +184,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
 
   ReactionDisposer _showErrorMessage() {
     return reaction((_) => controller.errorMessage, (String? message) {
+      if (!_isVisible) return;
       showSnackBar(scaffoldKey: _scaffoldKey, message: message);
     });
   }
