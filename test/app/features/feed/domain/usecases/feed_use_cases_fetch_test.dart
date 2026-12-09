@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:dartz/dartz.dart';
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
@@ -33,6 +34,8 @@ class _SessionConfiguration extends ChangeNotifier
   bool sessionTransitionPending = false;
   String token = 'old-session';
   bool failNextTokenRead = false;
+  Completer<String?>? blockedTokenRead;
+  Completer<void>? tokenReadStarted;
   void Function(int)? onTokenRead;
   int tokenReads = 0;
 
@@ -43,6 +46,12 @@ class _SessionConfiguration extends ChangeNotifier
   Future<String?> get apiToken async {
     final current = token;
     onTokenRead?.call(++tokenReads);
+    final pending = blockedTokenRead;
+    if (pending != null) {
+      blockedTokenRead = null;
+      tokenReadStarted?.complete();
+      return pending.future;
+    }
     if (failNextTokenRead) {
       failNextTokenRead = false;
       throw StateError('temporary storage error');
@@ -80,6 +89,22 @@ class _VolatileTokenStorage implements ILocalStorage {
 
   @override
   Future<void> delete(String key) => put(key, null);
+}
+
+class _FailedTokenDeleteStorage extends _VolatileTokenStorage {
+  final deleting = Completer<void>();
+  final allowFailure = Completer<void>();
+
+  @override
+  Future<void> delete(String key) async {
+    if (key != 'br.com.penhas.tokenServer') {
+      await super.delete(key);
+      return;
+    }
+    deleting.complete();
+    await allowFailure.future;
+    throw StateError('secure token deletion failed');
+  }
 }
 
 void main() {
@@ -316,6 +341,42 @@ void main() {
         expect(timeline, hasLength(count));
         expect(timeline.last.tweets, firstSessionResponse.tweets);
       });
+      test('revision change during credential read cannot clear a valid cache',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        await Future<void>.delayed(Duration.zero);
+        final originalCount = timeline.length;
+        final tokenRead = Completer<String?>();
+        final readStarted = Completer<void>();
+        configuration
+          ..blockedTokenRead = tokenRead
+          ..tokenReadStarted = readStarted;
+
+        final pending = sut.fetchNewestTweet();
+        await readStarted.future.timeout(const Duration(seconds: 1));
+        configuration.sessionTransitionPending = true;
+        configuration.sessionRevision++;
+        configuration.sessionTransitionPending = false;
+        tokenRead.complete('');
+
+        expect((await pending).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline, hasLength(originalCount));
+        expect(timeline.last.tweets, firstSessionResponse.tweets);
+      });
       test('transitioning credential does not claim an anonymous feed',
           () async {
         final configuration = _SessionConfiguration();
@@ -415,6 +476,52 @@ void main() {
         response.complete(left(ServerSideSessionFailed()));
 
         expect((await pending).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets, contains(tweet));
+      });
+
+      test('failed delete reconciles after a logout that cannot remove token',
+          () async {
+        final messenger =
+            TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+        const channel = MethodChannel('penhas/evidence');
+        messenger.setMockMethodCallHandler(channel, (_) async => null);
+        addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+        final storage = _FailedTokenDeleteStorage();
+        final account = AppConfiguration(storage: storage);
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: ApiServerConfigure(appConfiguration: account),
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        final response = Completer<Either<Failure, ValidField>>();
+        when(() => repository.delete(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) => response.future);
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+
+        final deleting = sut.delete(tweet);
+        await untilCalled(() => repository.delete(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
+        final logout = account.logout();
+        final logoutFailed = expectLater(logout, throwsStateError);
+        await storage.deleting.future.timeout(const Duration(seconds: 1));
+        response.complete(left(ServerFailure()));
+        await Future<void>.delayed(Duration.zero);
+        storage.allowFailure.complete();
+        await logoutFailed;
+
+        expect((await deleting).isLeft(), isTrue);
         await Future<void>.delayed(Duration.zero);
         expect(timeline.last.tweets, contains(tweet));
       });

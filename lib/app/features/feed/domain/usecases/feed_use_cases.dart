@@ -97,15 +97,19 @@ class FeedUseCases {
   Future<(bool, String?)> _readCredential() async {
     try {
       final configuration = _configuration!;
-      if (configuration is ISessionRevision &&
-          (configuration as ISessionRevision).sessionTransitionPending) {
+      final tracked = configuration is ISessionRevision
+          ? configuration as ISessionRevision
+          : null;
+      final revision = tracked?.sessionRevision;
+      if (tracked?.sessionTransitionPending == true) {
         return (false, null);
       }
       final credential = await (configuration is IStrictApiTokenReader
           ? (configuration as IStrictApiTokenReader).verifiedApiToken
           : configuration.apiToken);
-      if (configuration is ISessionRevision &&
-          (configuration as ISessionRevision).sessionTransitionPending) {
+      if (tracked != null &&
+          (tracked.sessionTransitionPending ||
+              tracked.sessionRevision != revision)) {
         return (false, null);
       }
       return (true, credential);
@@ -302,6 +306,11 @@ class FeedUseCases {
         _configuration != null &&
         !_disposed &&
         session == _sessionGeneration) {
+      final configuration = _configuration;
+      if (configuration is ApiServerConfigure &&
+          configuration.sessionTransitionPending) {
+        await configuration.waitForSessionTransition();
+      }
       final (readable, current) = await _readCredential();
       if (readable && current != credential && session == _sessionGeneration) {
         _invalidateSession();

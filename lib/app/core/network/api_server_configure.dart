@@ -60,6 +60,13 @@ class ApiServerConfigure
         (app as ISessionRevision).sessionTransitionPending;
   }
 
+  Future<void> waitForSessionTransition() {
+    final app = _appConfiguration;
+    return app is AppConfiguration
+        ? app.waitForSessionTransition()
+        : Future<void>.value();
+  }
+
   @override
   void addListener(VoidCallback listener) {
     final app = _appConfiguration;
