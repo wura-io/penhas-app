@@ -270,6 +270,62 @@ void main() {
     }
   });
 
+  test('start can fail before stop confirmation without confirming saved audio',
+      () async {
+    final nativeStart = Completer<void>();
+    final nativeStop = Completer<Map<String, dynamic>>();
+    final startRequested = Completer<void>();
+    final stopRequested = Completer<void>();
+    String? session;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        return nativeStart.isCompleted
+            ? {'state': 'failed', 'session': session}
+            : {'state': 'idle'};
+      }
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        startRequested.complete();
+        await nativeStart.future;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        stopRequested.complete();
+        return nativeStop.future;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final starting = recorder.start();
+    final startFailure =
+        expectLater(starting, throwsA(isA<PlatformException>()));
+    Future<void>? stopping;
+    try {
+      await startRequested.future;
+      stopping = recorder.stop();
+      final stopFailure = expectLater(stopping, throwsStateError);
+      await stopRequested.future;
+      nativeStart.completeError(StateError('no microphone samples'));
+      await startFailure;
+      expect(nativeStop.isCompleted, isFalse);
+      nativeStop.complete({'state': 'failed', 'session': session});
+      await stopFailure;
+    } finally {
+      if (!nativeStart.isCompleted) {
+        nativeStart.completeError(StateError('test cleanup'));
+      }
+      if (!nativeStop.isCompleted) {
+        nativeStop.complete({'state': 'failed', 'session': session});
+      }
+      await starting.then<void>((_) {}, onError: (Object _) {});
+      await stopping?.then<void>((_) {}, onError: (Object _) {});
+      await recorder.dispose();
+    }
+  });
+
   test('stop confirms its own session without reading account latest state',
       () async {
     messenger.setMockMethodCallHandler(events, (_) async => null);

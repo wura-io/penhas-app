@@ -139,6 +139,10 @@ public final class CaptureSession {
 
     public func stop() throws {
         if stopped { return }
+        if totalBytes == 0 {
+            try fail()
+            return
+        }
         try finalize()
         try updateSession(session, owner: owner, state: "stopped", capturedFrames: totalBytes / 2,
                                 eventType: "stop")
