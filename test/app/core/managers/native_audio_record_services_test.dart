@@ -5,6 +5,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/core/managers/native_audio_record_services.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/states/audio_permission_state.dart';
@@ -25,6 +26,15 @@ class _AwaitingConfiguration extends _Configuration {
 
   @override
   Future<String?> get apiToken => tokenRead.future;
+}
+
+class _GateNextConfiguration extends _Configuration {
+  final nextToken = Completer<String?>();
+  int reads = 0;
+
+  @override
+  Future<String?> get apiToken =>
+      ++reads > 2 ? nextToken.future : Future.value(token);
 }
 
 class _GrantedRecorder extends NativeAudioRecordServices {
@@ -322,6 +332,138 @@ void main() {
       }
       await starting.then<void>((_) {}, onError: (Object _) {});
       await stopping?.then<void>((_) {}, onError: (Object _) {});
+      await recorder.dispose();
+    }
+  });
+
+  test('concurrent starts share the session that a pending stop targets',
+      () async {
+    final configuration = _AwaitingConfiguration();
+    final nativeStart = Completer<void>();
+    final nativeStarted = Completer<void>();
+    final sessions = <String>[];
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        sessions.add((call.arguments as Map)['session'] as String);
+        if (!nativeStarted.isCompleted) nativeStarted.complete();
+        await nativeStart.future;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], sessions.single);
+        return {'state': 'stopped', 'session': sessions.single};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(configuration: configuration);
+    final first = recorder.start();
+    final second = recorder.start();
+    final stopping = recorder.stop();
+    final handledStop = stopping.then<void>((_) {}, onError: (Object _) {});
+    try {
+      configuration.tokenRead.complete('test-only');
+      await nativeStarted.future;
+      await stopping;
+      expect(sessions, hasLength(1));
+    } finally {
+      if (!nativeStart.isCompleted) nativeStart.complete();
+      await first.then<void>((_) {}, onError: (Object _) {});
+      await second.then<void>((_) {}, onError: (Object _) {});
+      await handledStop;
+      await recorder.dispose();
+    }
+  });
+
+  test('stop waits for a new pending start instead of confirming an older ID',
+      () async {
+    final configuration = _GateNextConfiguration();
+    final sessions = <String>[];
+    final stopped = <String>[];
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        sessions.add((call.arguments as Map)['session'] as String);
+        return null;
+      }
+      if (call.method == 'stop') {
+        final session = (call.arguments as Map)['session'] as String;
+        stopped.add(session);
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(configuration: configuration);
+    try {
+      await recorder.start();
+      final second = recorder.start();
+      final stopping = recorder.stop();
+      await Future<void>.delayed(Duration.zero);
+      expect(stopped, isEmpty);
+
+      configuration.nextToken.complete('test-only');
+      await second;
+      await stopping;
+      expect(sessions, hasLength(2));
+      expect(stopped, [sessions.last]);
+    } finally {
+      if (!configuration.nextToken.isCompleted) {
+        configuration.nextToken.complete('test-only');
+      }
+      await recorder.dispose();
+    }
+  });
+
+  test('late events from A cannot change the progress of active session B',
+      () async {
+    final eventChannel = EventChannel(events.name);
+    late MockStreamHandlerEventSink sink;
+    messenger.setMockStreamHandler(eventChannel,
+        MockStreamHandler.inline(onListen: (_, events) => sink = events));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    final sessions = <String>[];
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        sessions.add((call.arguments as Map)['session'] as String);
+        return null;
+      }
+      if (call.method == 'stop') {
+        final session = (call.arguments as Map)['session'] as String;
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    try {
+      await recorder.start();
+      await recorder.stop();
+      await recorder.start();
+      sink.success({
+        'type': 'state',
+        'state': 'stopped',
+        'session': sessions.first,
+        'elapsedMs': 6000
+      });
+      sink.success({
+        'type': 'state',
+        'state': 'recording',
+        'session': sessions.last,
+        'elapsedMs': 1000
+      });
+      await Future<void>.delayed(Duration.zero);
+
+      expect(progress.map((event) => event.status), ['recording']);
+      expect(progress.single.time, '00:01:00');
+    } finally {
+      await subscription.cancel();
       await recorder.dispose();
     }
   });

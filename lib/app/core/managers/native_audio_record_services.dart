@@ -95,6 +95,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   String _time = '00:00:00';
   String? _activeSession;
   Completer<String?>? _startSessionReady;
+  Future<void>? _starting;
 
   @override
   Stream<AudioActivity> get onProgress => _progress.stream;
@@ -102,15 +103,19 @@ class NativeAudioRecordServices extends AudioPermissionServices
   Future<void> resume() => _native.resume();
 
   @override
-  Future<void> start() async {
+  Future<void> start() {
+    final pending = _starting;
+    if (pending != null) return pending;
     final ready = Completer<String?>();
     _startSessionReady = ready;
-    try {
-      await _start(ready);
-    } finally {
+    late final Future<void> tracked;
+    tracked = _start(ready).whenComplete(() {
       if (!ready.isCompleted) ready.complete(null);
       if (identical(_startSessionReady, ready)) _startSessionReady = null;
-    }
+      if (identical(_starting, tracked)) _starting = null;
+    });
+    _starting = tracked;
+    return tracked;
   }
 
   Future<void> _start(Completer<String?> ready) async {
@@ -179,8 +184,10 @@ class NativeAudioRecordServices extends AudioPermissionServices
       }
       if (captureStopped) {
         if (_activeSession == attemptedSession) _activeSession = null;
-        await _subscription?.cancel();
-        _subscription = null;
+        if (_activeSession == null) {
+          await _subscription?.cancel();
+          _subscription = null;
+        }
       }
       Error.throwWithStackTrace(error, stack);
     }
@@ -193,6 +200,12 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   void _onEvent(Map<String, dynamic> event) {
     if (event['type'] != 'progress' && event['type'] != 'state') return;
+    final active = _activeSession;
+    final session = event['session'] as String?;
+    if (active != null &&
+        (session == null || active.toLowerCase() != session.toLowerCase())) {
+      return;
+    }
     final ms = (event['elapsedMs'] as num?)?.toInt();
     if (ms != null) {
       _time = '${(ms ~/ 60000).toString().padLeft(2, '0')}:'
@@ -218,7 +231,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
   @override
   Future<void> stop() async {
     final pendingStart = _startSessionReady;
-    final expectedSession = _activeSession ?? await pendingStart?.future;
+    final expectedSession = (await pendingStart?.future) ?? _activeSession;
     if (expectedSession == null) {
       throw StateError('Recording session is not available for finalization');
     }

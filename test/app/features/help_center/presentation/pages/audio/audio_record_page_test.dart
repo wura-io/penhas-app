@@ -28,11 +28,13 @@ void main() {
         .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
     updates.add(AudioActivity('00:15:00', 0, status: 'stopped'));
     await tester.pump();
+    verify(() => controller.stopAudioRecord()).called(1);
     expect(find.text('Salvo neste aparelho'), findsNothing);
     expect(find.text('Confirmando salvamento'), findsOneWidget);
 
     await tester.tap(find.bySemanticsIdentifier('audio-stop'));
     await tester.pump();
+    verifyNever(() => controller.stopAudioRecord());
     expect(find.text('Salvo neste aparelho'), findsNothing);
     expect(find.text('Confirmando salvamento'), findsOneWidget);
     confirmation.completeError(StateError('signed transition missing'));
