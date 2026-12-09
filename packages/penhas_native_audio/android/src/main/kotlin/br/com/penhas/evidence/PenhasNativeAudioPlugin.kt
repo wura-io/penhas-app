@@ -88,6 +88,7 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
         if (expectedSession != null && NativeRuntime.shouldConfirmStoredSession(expectedSession)) {
             NativeRuntime.io.execute {
                 try {
+                    NativeRuntime.restore(context)
                     val owner = Credentials.load(context)?.getString("owner")
                         ?: error("Recording account is unavailable")
                     val state = evidenceStore(context).confirmedStopped(expectedSession, owner).channelState()
