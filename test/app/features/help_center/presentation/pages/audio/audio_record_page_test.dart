@@ -195,6 +195,34 @@ void main() {
     verifyNever(() => controller.stopAudioRecord());
   });
 
+  testWidgets('failed start keeps the route when microphone cleanup fails',
+      (tester) async {
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    var closes = 0;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('native start uncertain'));
+    when(() => controller.closeWithoutSaving()).thenAnswer((_) async {
+      if (++closes == 1) throw StateError('microphone still active');
+      navigator.pop(false);
+    });
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    verifyNever(() => navigator.pop(false));
+    expect(find.text('Salvamento não confirmado'), findsOneWidget);
+    await tester.tap(find.text('Fechar sem confirmar salvamento'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    expect(closes, 2);
+  });
+
   testWidgets('failed stop retains recovery warning and offers a safe exit',
       (tester) async {
     final updates = StreamController<AudioActivity>.broadcast();

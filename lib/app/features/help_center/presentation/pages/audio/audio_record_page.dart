@@ -33,6 +33,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   Future<void> _stopRecording() async {
     if (_stopping) return;
     _stopping = true;
+    var triedClose = false;
     final activity = _audioActivity;
     if (mounted && activity?.status == 'stopped') {
       setState(() => _audioActivity = AudioActivity(
@@ -46,15 +47,20 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     try {
       if (!mounted) return;
       if (_startFailed || _stopFailed) {
+        triedClose = true;
         await controller.closeWithoutSaving();
       } else {
         await controller.stopAudioRecord();
       }
     } catch (_) {
       if (!mounted) return;
-      if (_startFailed) {
-        await controller.closeWithoutSaving();
-        return;
+      if (_startFailed && !triedClose) {
+        try {
+          await controller.closeWithoutSaving();
+          return;
+        } catch (_) {
+          // A live microphone cannot be dismissed as an unsaved recording.
+        }
       }
       setState(() {
         _stopFailed = true;

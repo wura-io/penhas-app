@@ -48,6 +48,14 @@ void main() {
     verifyNever(() => navigator.pop(true));
   });
 
+  test('an active microphone prevents closing without confirmation', () async {
+    when(() => service.dispose())
+        .thenThrow(StateError('microphone still active'));
+
+    await expectLater(controller.closeWithoutSaving(), throwsStateError);
+    verifyNever(() => navigator.pop(false));
+  });
+
   test('confirmed stop closes with success while cleanup remains pending',
       () async {
     final cleaning = Completer<void>();
