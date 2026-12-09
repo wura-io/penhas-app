@@ -1,4 +1,5 @@
 import XCTest
+import CryptoKit
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
@@ -74,6 +75,30 @@ final class CaptureSessionTests: XCTestCase {
         let result = try store.confirmStop(session, owner: "a")
         XCTAssertEqual(result.state, "stopped")
         XCTAssertTrue(try store.pendingAudit(owner: "a").contains { $0.event.type == "stop" })
+    }
+
+    func testAlternateUuidCaseUsesTheOriginalSignedSessionIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(
+            root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation,
+            owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        var signedSessions = [String]()
+        let store = try EvidenceStore(root: root, signedJournal: { _, session in
+            signedSessions.append(session)
+            return journal
+        })
+        let id = UUID().uuidString.lowercased()
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+
+        XCTAssertEqual(try store.confirmStop(id.uppercased(), owner: "a").state, "stopped")
+        XCTAssertEqual(signedSessions.last, id)
     }
 
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
