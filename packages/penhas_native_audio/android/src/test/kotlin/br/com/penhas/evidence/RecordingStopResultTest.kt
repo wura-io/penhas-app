@@ -176,6 +176,23 @@ class RecordingStopResultTest {
         NativeRuntime.activeSession = null
     }
 
+    @Test fun cleanupStopCannotBeRelabeledAsAnExplicitUserStop() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "A"
+        NativeRuntime.stopRequested = false
+        try {
+            NativeRuntime.requestStop("A", source = "native_observation") { _, _ -> }
+            NativeRuntime.requestStop("A") { _, _ -> }
+            assertEquals("native_observation", NativeRuntime.stopSource)
+        } finally {
+            NativeRuntime.stopReplies.clear()
+            NativeRuntime.stopRequested = false
+            NativeRuntime.stopSource = "user"
+            NativeRuntime.active = false
+            NativeRuntime.activeSession = null
+        }
+    }
+
     @Test fun stopInterruptsAReadWaitingForTheFirstSample() {
         NativeRuntime.active = true
         NativeRuntime.activeSession = "A"

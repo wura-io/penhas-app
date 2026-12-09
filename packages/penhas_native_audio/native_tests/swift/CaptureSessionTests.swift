@@ -65,6 +65,23 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(result.events.suffix(2).map(\.type), ["interruption_begin", "stop"])
     }
 
+    func testInterruptedCleanupDoesNotForgeAnExplicitUserStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+
+        let inactive = try store.inactiveSession(id, owner: "a")
+
+        XCTAssertEqual(inactive.state, "interrupted")
+        XCTAssertEqual(inactive.events.map(\.type), ["start", "interruption_begin"])
+        XCTAssertFalse(inactive.events.contains { $0.type == "stop" && $0.source == "user" })
+    }
+
     func testUncertainStoppedStateCannotConfirmSaving() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -77,6 +94,7 @@ final class CaptureSessionTests: XCTestCase {
         try Data("uncertain".utf8).write(to: store.transitionURL(session))
 
         XCTAssertThrowsError(try store.confirmStop(session, owner: "a"))
+        XCTAssertThrowsError(try store.inactiveSession(session, owner: "a"))
     }
 
     func testPriorSessionCanBeConfirmedWithoutStoppingNewCapture() throws {
