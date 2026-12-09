@@ -300,7 +300,7 @@ final class NativeAudio {
     }
 
     func stopConfirmed(session: String) throws -> [String: Any] {
-        if let capture, capture.id == session {
+        if let capture, capture.id.caseInsensitiveCompare(session) == .orderedSame {
             try stop()
         }
         guard let credentials = try Credentials.load() else { throw StoreError.invalid }
@@ -308,7 +308,11 @@ final class NativeAudio {
         let interrupted = try store.session(session, owner: credentials.owner).state == "interrupted"
         let confirmed = try store.confirmStop(session, owner: credentials.owner)
         if interrupted {
-            if capture == nil { emit(confirmed.channelState) }
+            if capture == nil,
+               let currentSession = state["session"] as? String,
+               currentSession.caseInsensitiveCompare(confirmed.id) == .orderedSame {
+                emit(confirmed.channelState)
+            }
             uploader?.reconcile()
         }
         return confirmed.channelState

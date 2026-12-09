@@ -104,12 +104,12 @@ extension EvidenceStore {
     public func confirmStop(_ id: String, owner: String) throws -> SessionState {
         var value = try session(id, owner: owner)
         if value.state == "interrupted" {
-            try updateSession(id, owner: owner, state: "stopped", capturedFrames: value.capturedFrames,
+            try updateSession(value.id, owner: owner, state: "stopped", capturedFrames: value.capturedFrames,
                               eventType: "stop", source: "user", reason: "explicit_stop_after_interruption")
-            value = try session(id, owner: owner)
+            value = try session(value.id, owner: owner)
         }
         guard value.state == "stopped",
-              !FileManager.default.fileExists(atPath: try transitionURL(id).path) else { throw StoreError.invalid }
+              !FileManager.default.fileExists(atPath: try transitionURL(value.id).path) else { throw StoreError.invalid }
         return value
     }
 
