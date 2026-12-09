@@ -101,6 +101,18 @@ extension EvidenceStore {
         return value
     }
 
+    public func confirmStop(_ id: String, owner: String) throws -> SessionState {
+        var value = try session(id, owner: owner)
+        if value.state == "interrupted" {
+            try updateSession(id, owner: owner, state: "stopped", capturedFrames: value.capturedFrames,
+                              eventType: "stop", source: "user", reason: "explicit_stop_after_interruption")
+            value = try session(id, owner: owner)
+        }
+        guard value.state == "stopped",
+              !FileManager.default.fileExists(atPath: try transitionURL(id).path) else { throw StoreError.invalid }
+        return value
+    }
+
     func beginSession(_ id: String, owner: String, sampleRate: Int) throws {
         try requireEncryptionKey()
         _ = try signedJournal?(owner, id)

@@ -54,7 +54,12 @@ public class PenhasNativeAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHand
                                     maxSeconds: args["maxSeconds"] as? Int ?? 900) { error in
                         if let error { failure(error) } else { reply(nil) }
                     }
-                case "stop": try audio.stop(); reply(nil)
+                case "stop":
+                    if let session = args["session"] as? String {
+                        reply(try audio.stopConfirmed(session: session))
+                    } else {
+                        try audio.stop(); reply(nil)
+                    }
                 case "pause": try audio.pause(); reply(nil)
                 case "resume": try audio.resume(); reply(nil)
                 case "list": reply(try audio.list())

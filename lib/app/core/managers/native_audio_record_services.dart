@@ -179,8 +179,7 @@ class NativeAudioRecordServices extends AudioPermissionServices
       throw StateError('Recording session is not available for finalization');
     }
     try {
-      await _native.stop();
-      final terminal = await _native.getState();
+      final terminal = await _native.stopConfirmed(session: expectedSession);
       if (terminal['session'] != expectedSession ||
           terminal['state'] != 'stopped') {
         throw StateError('Recording finalization was not confirmed');

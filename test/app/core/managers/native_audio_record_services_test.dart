@@ -58,13 +58,16 @@ void main() {
               (call.arguments as Map<Object?, Object?>)['session'] as String;
           return null;
         }
-        if (call.method == 'stop') return null;
-        if (call.method == 'getState') {
-          if (++reads <= 2) return {'state': 'idle'};
+        if (call.method == 'stop') {
+          expect((call.arguments as Map)['session'], startedSession);
           return {
             'state': state == 'failed' ? 'failed' : 'stopped',
             'session': state == 'previous-session' ? 'older' : startedSession,
           };
+        }
+        if (call.method == 'getState') {
+          reads++;
+          return {'state': 'idle'};
         }
         throw StateError('Unexpected native call: ${call.method}');
       });
@@ -77,13 +80,13 @@ void main() {
           await recorder.stop();
         }
         expect(startedSession, isNotEmpty);
+        expect(reads, 2);
         expect(calls, [
           'configuredOwner',
           'getState',
           'getState',
           'start',
           'stop',
-          'getState'
         ]);
       } finally {
         await recorder.dispose();
@@ -109,6 +112,38 @@ void main() {
       await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
       expect(calls, contains('start'));
       expect(calls, isNot(contains('stop')));
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('stop confirms its own session instead of the last account session',
+      () async {
+    String? startedSession;
+    var stateReads = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        stateReads++;
+        return {'state': 'idle'};
+      }
+      if (call.method == 'start') {
+        startedSession =
+            (call.arguments as Map<Object?, Object?>)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], startedSession);
+        return {'state': 'stopped', 'session': startedSession};
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      await recorder.stop();
+      expect(stateReads, 2);
     } finally {
       await recorder.dispose();
     }

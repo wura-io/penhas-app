@@ -2,6 +2,36 @@ import XCTest
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
+    func testInterruptedRouteCanBeExplicitlyFinalizedBySession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+        XCTAssertEqual(try store.session(session, owner: "a").state, "interrupted")
+
+        let result = try store.confirmStop(session, owner: "a")
+        XCTAssertEqual(result.id, session)
+        XCTAssertEqual(result.state, "stopped")
+        XCTAssertEqual(result.events.suffix(2).map(\.type), ["interruption_begin", "stop"])
+    }
+
+    func testUncertainStoppedStateCannotConfirmSaving() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.stop()
+        try Data("uncertain".utf8).write(to: store.transitionURL(session))
+
+        XCTAssertThrowsError(try store.confirmStop(session, owner: "a"))
+    }
+
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }

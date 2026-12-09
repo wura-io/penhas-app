@@ -52,7 +52,7 @@ class RecordingStopResultTest {
         assertEquals("stopped", persisted["state"])
         val error = terminalStopError(persisted + ("message" to "transition cleanup failed"))
         val replies = mutableListOf<String?>()
-        NativeRuntime.stopReplies.add { replies.add(it) }
+        NativeRuntime.stopReplies.add { error, _ -> replies.add(error) }
         NativeRuntime.stopped(error)
         shadowOf(Looper.getMainLooper()).idle()
 
@@ -68,13 +68,37 @@ class RecordingStopResultTest {
 
     @Test fun terminalReplyCannotCompleteTheNextRecording() {
         val replies = mutableListOf<String?>()
-        NativeRuntime.stopReplies.add { replies.add("A:$it") }
+        NativeRuntime.stopReplies.add { error, _ -> replies.add("A:$error") }
         NativeRuntime.stopped("A failed")
-        NativeRuntime.stopReplies.add { replies.add("B:$it") }
+        NativeRuntime.stopReplies.add { error, _ -> replies.add("B:$error") }
         shadowOf(Looper.getMainLooper()).idle()
 
         assertEquals(listOf("A:A failed"), replies)
         assertEquals(1, NativeRuntime.stopReplies.size)
         NativeRuntime.stopReplies.clear()
+    }
+
+    @Test fun previousSessionCannotStopTheNextCapture() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "B"
+        NativeRuntime.stopRequested = false
+        val errors = mutableListOf<String?>()
+        NativeRuntime.requestStop("A") { error, _ -> errors.add(error) }
+
+        assertEquals(false, NativeRuntime.stopRequested)
+        assertEquals(0, NativeRuntime.stopReplies.size)
+        assertEquals(listOf("Recording session changed"), errors)
+        NativeRuntime.active = false
+        NativeRuntime.activeSession = null
+    }
+
+    @Test fun stopCallbackUsesTheTerminalSnapshotForItsSession() {
+        val sessions = mutableListOf<String?>()
+        NativeRuntime.stopReplies.add { _, terminal -> sessions.add(terminal?.get("session") as? String) }
+        NativeRuntime.stopped(null, mapOf("state" to "stopped", "session" to "A"))
+        NativeRuntime.state = mapOf("state" to "recording", "session" to "B")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("A"), sessions)
     }
 }

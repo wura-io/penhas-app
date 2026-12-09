@@ -28,10 +28,11 @@ internal object NativeRuntime {
     @Volatile var state: Map<String, Any> = mapOf("type" to "state", "state" to "idle")
     @Volatile var stopRequested = false
     @Volatile var active = false
+    @Volatile var activeSession: String? = null
     private var initialized = false
     var listener: ((Map<String, Any>) -> Unit)? = null
     var startReply: ((String?) -> Unit)? = null
-    val stopReplies = mutableListOf<(String?) -> Unit>()
+    val stopReplies = mutableListOf<(String?, Map<String, Any>?) -> Unit>()
     val controls = java.util.concurrent.LinkedBlockingQueue<Pair<String, (String?) -> Unit>>()
     val io = Executors.newSingleThreadExecutor()
     private val main = Handler(Looper.getMainLooper())
@@ -51,10 +52,19 @@ internal object NativeRuntime {
         main.post { listener?.invoke(event) }
     }
     fun started(error: String? = null) { main.post { startReply?.invoke(error); startReply = null } }
-    fun stopped(error: String? = null) {
+    fun stopped(error: String? = null, terminal: Map<String, Any>? = null) {
         val pending = stopReplies.toList()
         stopReplies.clear()
-        main.post { pending.forEach { it(error) } }
+        main.post { pending.forEach { it(error, terminal) } }
+    }
+    fun requestStop(expectedSession: String?, done: (String?, Map<String, Any>?) -> Unit) {
+        if (expectedSession != null && expectedSession != activeSession) {
+            done("Recording session changed", null)
+            return
+        }
+        if (!active) { done(null, null); return }
+        stopReplies.add(done)
+        stopRequested = true
     }
     fun controlCompleted(reply: (String?) -> Unit, error: String? = null) { main.post { reply(error) } }
 }
@@ -69,8 +79,9 @@ class RecordingService : Service() {
         if (!destroyed) return
         terminalState = null
         NativeRuntime.active = false
+        NativeRuntime.activeSession = null
         NativeRuntime.emit(terminal)
-        NativeRuntime.stopped(terminalStopError(terminal))
+        NativeRuntime.stopped(terminalStopError(terminal), terminal)
     }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
