@@ -53,20 +53,32 @@ void main() {
         .pushReplacementNamed('/mainboard/helpcenter/audios', arguments: true));
   });
 
-  test('a pending start is settled before a stop can confirm persistence',
+  test('stop reaches native while start is awaiting the first sample',
       () async {
     final starting = Completer<void>();
+    final stopping = Completer<void>();
     when(() => service.start()).thenAnswer((_) => starting.future);
+    when(() => service.stop()).thenAnswer((_) => stopping.future);
     final start = controller.startAudioRecord();
-    final stop = expectLater(controller.stopAudioRecord(), completes);
-    await Future<void>.delayed(Duration.zero);
-    verifyNever(() => service.stop());
-    starting.complete();
-    await start;
-    await stop;
-    verify(() => service.stop()).called(1);
-    verify(() => navigator.pushReplacementNamed('/mainboard/helpcenter/audios',
-        arguments: true)).called(1);
+    final stop = controller.stopAudioRecord();
+    try {
+      await expectLater(
+          untilCalled(() => service.stop())
+              .timeout(const Duration(milliseconds: 200)),
+          completes);
+      stopping.complete();
+      await expectLater(
+          stop.timeout(const Duration(milliseconds: 200)), completes);
+      expect(starting.isCompleted, isFalse);
+      verify(() => navigator.pushReplacementNamed(
+          '/mainboard/helpcenter/audios',
+          arguments: true)).called(1);
+    } finally {
+      if (!stopping.isCompleted) stopping.complete();
+      starting.complete();
+      await start;
+      await stop;
+    }
   });
 
   test('dispose failure after persisted stop never retries recording stop',

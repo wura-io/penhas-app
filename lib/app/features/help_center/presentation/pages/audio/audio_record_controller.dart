@@ -38,9 +38,9 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
 
   @action
   Future<void> stopAudioRecord() async {
-    final starting = _starting;
-    if (starting != null) await starting;
-    if (!_started) throw StateError('Gravação não iniciada');
+    if (!_started && _starting == null) {
+      throw StateError('Gravação não iniciada');
+    }
     await _audioServices.stop();
     _started = false;
     unawaited(_releaseService());
