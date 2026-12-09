@@ -44,7 +44,7 @@ class AudioPlayWidget extends StatelessWidget {
                       // Accessibility label so the icon-only control is
                       // reachable by name (tests / screen readers).
                       tooltip: audioPlay.audio.canPlay
-                          ? 'Ouvir áudio'
+                          ? (isPlaying ? 'Pausar áudio' : 'Ouvir áudio')
                           : 'Solicitar áudio',
                       icon: _buildPlayIcone,
                       color: isPlaying
@@ -142,7 +142,8 @@ class AudioPlayWidget extends StatelessWidget {
 
   Widget get _buildPlayIcone {
     return audioPlay.audio.canPlay
-        ? const Icon(Icons.play_circle_filled, size: 36)
+        ? Icon(isPlaying ? Icons.pause_circle_filled : Icons.play_circle_filled,
+            size: 36)
         : const Icon(Icons.save_alt, size: 26);
   }
 }

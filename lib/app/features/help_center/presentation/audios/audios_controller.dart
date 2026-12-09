@@ -39,6 +39,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   final IAudioPlayServices _audioPlayer;
   final IAudiosRepository _audiosRepository;
   final IAudioSyncManager _audioSyncManager;
+  AudioEntity? _pausedAudio;
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
 
@@ -179,9 +180,35 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
             actionSheetState = AudioTileAction.notice(session.message!),
       );
     } else if (audio.canPlay) {
+      if (playingAudioState.maybeWhen(
+          playing: (current) => audio.id != null && current.id == audio.id,
+          orElse: () => false)) {
+        try {
+          await _audioPlayer.pause();
+          _pausedAudio = audio;
+          playingAudioState = const AudioPlaying.none();
+        } catch (_) {
+          errorMessage = 'Não foi possível pausar o áudio.';
+        }
+        return;
+      }
+      if (audio.id != null && _pausedAudio?.id == audio.id) {
+        try {
+          await _audioPlayer.resume();
+          _pausedAudio = null;
+          playingAudioState = AudioPlaying.playing(audio);
+        } catch (_) {
+          errorMessage = 'Não foi possível retomar o áudio.';
+        }
+        return;
+      }
+      _pausedAudio = null;
       final playingAudio = await _audioPlayer.start(
         audio,
-        onFinished: () => playingAudioState = const AudioPlaying.none(),
+        onFinished: () {
+          _pausedAudio = null;
+          playingAudioState = const AudioPlaying.none();
+        },
       );
       playingAudio.fold(
         (failure) => errorMessage = mapFailureMessage(failure),

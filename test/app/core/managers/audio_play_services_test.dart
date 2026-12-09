@@ -17,7 +17,7 @@ class _Player extends Mock implements AudioPlayer {}
 void main() {
   final audio = AudioEntity(
       id: 'audio',
-      audioDuration: null,
+      audioDuration: '1s',
       createdAt: DateTime(2026),
       canPlay: true,
       isRequested: false,
@@ -64,6 +64,53 @@ void main() {
         .thenAnswer((_) async => left(FileSystemFailure()));
     expect((await player.start(audio)).isLeft(), isTrue);
     verifyNever(() => nativePlayer.play());
+  });
+
+  test('pause keeps the source and only finishing resumed playback notifies',
+      () async {
+    var finished = 0;
+    when(() => nativePlayer.pause()).thenAnswer((_) async {
+      completion.complete();
+    });
+    expect((await player.start(audio, onFinished: () => finished++)).isRight(),
+        isTrue);
+    await player.pause();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 0);
+
+    final resumed = Completer<void>();
+    when(() => nativePlayer.play()).thenAnswer((_) => resumed.future);
+    await player.resume();
+    verify(() => nativePlayer.pause()).called(1);
+    verify(() => nativePlayer.setFilePath(any())).called(1);
+    verify(() => nativePlayer.play()).called(2);
+    resumed.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
+  test('switching audio ignores completion of the previous source', () async {
+    final nextAudio = AudioEntity(
+        id: 'second',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final nextCompletion = Completer<void>();
+    when(() => sync.cache(nextAudio)).thenAnswer((_) async => right(cached));
+    var firstFinished = 0;
+    var secondFinished = 0;
+
+    await player.start(audio, onFinished: () => firstFinished++);
+    when(() => nativePlayer.play()).thenAnswer((_) => nextCompletion.future);
+    await player.start(nextAudio, onFinished: () => secondFinished++);
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(firstFinished, 0);
+    nextCompletion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(secondFinished, 1);
   });
 
   for (final fixture in {

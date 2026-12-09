@@ -9,6 +9,7 @@ import 'package:penhas/app/features/help_center/data/models/audio_model.dart';
 import 'package:penhas/app/features/help_center/data/repositories/audios_repository.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_entity.dart';
 import 'package:penhas/app/features/help_center/domain/entities/audio_play_tile_entity.dart';
+import 'package:penhas/app/features/help_center/domain/states/audio_playing.dart';
 import 'package:penhas/app/features/help_center/domain/states/audios_state.dart';
 import 'package:penhas/app/features/help_center/presentation/audios/audios_controller.dart';
 
@@ -193,6 +194,41 @@ void main() {
     });
 
     group('listen', () {
+      test('same tile pauses and resumes, completion resets it', () async {
+        await sut.loadPage();
+        final playable = loadedTiles(sut.currentState)
+            .firstWhere((tile) => tile.audio.canPlay);
+        late OnFinished finished;
+        when(() => audioPlayServices.start(any(),
+                onFinished: any(named: 'onFinished')))
+            .thenAnswer((invocation) async {
+          finished = invocation.namedArguments[#onFinished] as OnFinished;
+          return right(playable.audio);
+        });
+        when(() => audioPlayServices.pause()).thenAnswer((_) async {});
+        when(() => audioPlayServices.resume()).thenAnswer((_) async {});
+
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, AudioPlaying.playing(playable.audio));
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, const AudioPlaying.none());
+        verify(() => audioPlayServices.pause()).called(1);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.playingAudioState, AudioPlaying.playing(playable.audio));
+        verify(() => audioPlayServices.resume()).called(1);
+        verify(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished'))).called(1);
+        finished();
+        expect(sut.playingAudioState, const AudioPlaying.none());
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished'))).called(1);
+      });
+
       test('playing a downloadable audio starts the player and flips state',
           () async {
         // arrange — the fixture's first audio has download_granted=1 (canPlay).

@@ -16,6 +16,8 @@ abstract class IAudioPlayServices {
     AudioEntity audio, {
     OnFinished? onFinished,
   });
+  Future<void> pause();
+  Future<void> resume();
   Future<void> dispose();
 }
 
@@ -30,12 +32,14 @@ class AudioPlayServices implements IAudioPlayServices {
   final _staging = <Directory>{};
   int _generation = 0;
   bool _disposed = false;
+  OnFinished? _onFinished;
 
   @override
   Future<Either<Failure, AudioEntity>> start(AudioEntity audio,
       {OnFinished? onFinished}) async {
     if (_disposed) return left(FileSystemFailure());
     final generation = ++_generation;
+    _onFinished = null;
     final cached = await _audioSyncManager.cache(audio);
     return cached.fold((failure) => left(failure), (file) async {
       Directory? directory;
@@ -75,12 +79,8 @@ class AudioPlayServices implements IAudioPlayServices {
         if (_disposed || generation != _generation) {
           return left(FileSystemFailure());
         }
-        unawaited(_player.play().then((_) {
-          if (!_disposed && generation == _generation) onFinished?.call();
-        }).catchError((Object error, StackTrace stack) {
-          logError(error, stack);
-          if (!_disposed && generation == _generation) onFinished?.call();
-        }));
+        _onFinished = onFinished;
+        _play(generation);
         directory = null; // Retained until the player releases the source.
         return right(audio);
       } catch (error, stack) {
@@ -95,6 +95,28 @@ class AudioPlayServices implements IAudioPlayServices {
     });
   }
 
+  @override
+  Future<void> pause() async {
+    if (_disposed) return;
+    ++_generation;
+    await _player.pause();
+  }
+
+  @override
+  Future<void> resume() async {
+    if (_disposed) return;
+    _play(++_generation);
+  }
+
+  void _play(int generation) {
+    unawaited(_player.play().then((_) {
+      if (!_disposed && generation == _generation) _onFinished?.call();
+    }).catchError((Object error, StackTrace stack) {
+      logError(error, stack);
+      if (!_disposed && generation == _generation) _onFinished?.call();
+    }));
+  }
+
   Future<void> _clearStaging() async {
     for (final directory in _staging.toList()) {
       if (await directory.exists()) await directory.delete(recursive: true);
@@ -107,6 +129,7 @@ class AudioPlayServices implements IAudioPlayServices {
     if (_disposed) return;
     _disposed = true;
     ++_generation;
+    _onFinished = null;
     await _player.dispose();
     await _clearStaging();
   }
