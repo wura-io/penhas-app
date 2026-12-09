@@ -131,38 +131,31 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         child: RefreshIndicator(
             key: _refreshIndicatorKey,
             onRefresh: () async => controller.loadPage(),
-            child: Column(
-              children: [
-                Padding(
-                  padding: const EdgeInsets.all(16.0),
-                  child: Text(
-                    message,
-                    style: const TextStyle(fontSize: 16.0),
+            child: Scrollbar(
+              thumbVisibility: true,
+              child: ListView(
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.all(16.0),
+                    child: Text(
+                      message,
+                      style: const TextStyle(fontSize: 16.0),
+                    ),
                   ),
-                ),
-                if (tiles.any((tile) => tile.audio.canPlay))
-                  const Padding(
-                    padding: EdgeInsets.fromLTRB(16, 10, 16, 18),
-                    child: Align(
-                      alignment: Alignment.centerLeft,
-                      child: Text(
-                        'Toque no botão de play para ouvir uma gravação.',
-                        style: TextStyle(fontSize: 14, color: Colors.black87),
+                  if (tiles.any((tile) => tile.audio.canPlay))
+                    const Padding(
+                      padding: EdgeInsets.fromLTRB(16, 10, 16, 18),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          'Toque no botão de play para ouvir uma gravação.',
+                          style: TextStyle(fontSize: 14, color: Colors.black87),
+                        ),
                       ),
                     ),
-                  ),
-                Expanded(
-                  child: Scrollbar(
-                    thumbVisibility: true,
-                    child: ListView(
-                      shrinkWrap: true,
-                      children: [
-                        ..._buildListElements(tiles),
-                      ],
-                    ),
-                  ),
-                )
-              ],
+                  ..._buildListElements(tiles),
+                ],
+              ),
             )),
       ),
     );

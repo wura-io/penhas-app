@@ -129,6 +129,48 @@ void main() {
             tester.getTopLeft(find.text('Aguardando rede para enviar')).dy));
   });
 
+  testWidgets('long server message and hint scroll with the recordings',
+      (tester) async {
+    tester.view.physicalSize = const Size(320, 400);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(() {
+      tester.view.resetPhysicalSize();
+      tester.view.resetDevicePixelRatio();
+    });
+    final audio = AudioEntity(
+        id: 'recording',
+        audioDuration: '',
+        createdAt: null,
+        canPlay: true,
+        isRequested: true,
+        isRequestGranted: true);
+    final tile = AudioPlayTileEntity(
+        audio: audio,
+        description: '',
+        onPlayAudio: (_) {},
+        onActionSheet: (_) {});
+    when(() => mockController.currentState).thenReturn(AudiosState.loaded(
+        [tile], List.filled(15, 'Mensagem longa').join(' ')));
+
+    await tester.pumpWidget(MaterialApp(
+      home: MediaQuery(
+        data: const MediaQueryData(textScaler: TextScaler.linear(1.5)),
+        child: AudiosPage(controller: mockController),
+      ),
+    ));
+
+    expect(tester.takeException(), isNull);
+    await tester.drag(find.byType(ListView), const Offset(0, -450));
+    await tester.pumpAndSettle();
+    final hint = find.text('Toque no botão de play para ouvir uma gravação.');
+    expect(hint, findsOneWidget);
+    expect(find.ancestor(of: hint, matching: find.byType(ListView)),
+        findsOneWidget);
+    await tester.drag(find.byType(ListView), const Offset(0, -300));
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('Ouvir áudio'), findsOneWidget);
+  });
+
   testWidgets('Audios Page With State Error', (tester) async {
     // arrange
     const messageError = 'Message error';
