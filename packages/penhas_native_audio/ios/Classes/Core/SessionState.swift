@@ -113,6 +113,15 @@ extension EvidenceStore {
         return value
     }
 
+    func inactiveSession(_ id: String, owner: String) throws -> SessionState {
+        let value = try session(id, owner: owner)
+        guard ["stopped", "failed", "interrupted", "needs_user_action"].contains(value.state) else {
+            throw StoreError.invalid
+        }
+        if value.state == "stopped" { return try confirmStop(id, owner: owner) }
+        return value
+    }
+
     func beginSession(_ id: String, owner: String, sampleRate: Int) throws {
         try requireEncryptionKey()
         _ = try signedJournal?(owner, id)

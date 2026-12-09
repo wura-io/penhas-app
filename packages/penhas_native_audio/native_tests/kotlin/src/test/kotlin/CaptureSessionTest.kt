@@ -19,6 +19,9 @@ class CaptureSessionTest {
             assertThrows(IllegalStateException::class.java) {
                 store.confirmedStopped(session, "owner")
             }
+            assertThrows(IllegalStateException::class.java) {
+                store.inactiveSession(session, "owner")
+            }
             store.recover()
             assertEquals("needs_user_action", store.session(session, "owner").state)
             assertThrows(IllegalStateException::class.java) {
@@ -368,6 +371,23 @@ class CaptureSessionTest {
             assertEquals("stopped", capture.snapshot().state)
             assertEquals(1L, capture.snapshot().capturedFrames)
             assertEquals(count, capture.snapshot().events.size)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun interruptedCleanupDoesNotForgeAnExplicitUserStop() {
+        val root = Files.createTempDirectory("penhas-interrupted-cleanup").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val id = UUID.randomUUID().toString()
+            val capture = CaptureSession(store, "owner", id, 8000, 5, 10)
+            capture.append(byteArrayOf(1, 0))
+            capture.interrupt("microphone_silenced")
+
+            val inactive = store.inactiveSession(id, "owner")
+
+            assertEquals("interrupted", inactive.state)
+            assertEquals(listOf("start", "interruption_begin"), inactive.events.map { it.type })
+            assertTrue(inactive.events.none { it.type == "stop" && it.source == "user" })
         } finally { root.deleteRecursively() }
     }
 

@@ -60,6 +60,9 @@ public class PenhasNativeAudioPlugin: NSObject, FlutterPlugin, FlutterStreamHand
                     } else {
                         try audio.stop(); reply(nil)
                     }
+                case "cleanupStart":
+                    guard let session = args["session"] as? String else { throw StoreError.invalid }
+                    reply(try audio.cleanupStart(session: session))
                 case "pause": try audio.pause(); reply(nil)
                 case "resume": try audio.resume(); reply(nil)
                 case "list": reply(try audio.list())

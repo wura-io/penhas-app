@@ -43,6 +43,7 @@ internal fun appendCompletedRead(capture: CaptureSession, samples: ShortArray, c
 internal object NativeRuntime {
     @Volatile var state: Map<String, Any> = mapOf("type" to "state", "state" to "idle")
     @Volatile var stopRequested = false
+    @Volatile var stopSource = "user"
     @Volatile var active = false
     @Volatile var activeSession: String? = null
     @Volatile var cancelBlockedRead: (() -> Unit)? = null
@@ -80,13 +81,14 @@ internal object NativeRuntime {
     fun shouldConfirmStoredSession(expectedSession: String?): Boolean =
         expectedSession != null && (!active || activeSession != expectedSession)
 
-    fun requestStop(expectedSession: String?, done: (String?, Map<String, Any>?) -> Unit) {
+    fun requestStop(expectedSession: String?, source: String = "user", done: (String?, Map<String, Any>?) -> Unit) {
         if (expectedSession != null && expectedSession != activeSession) {
             done("Recording session changed", null)
             return
         }
         if (!active) { done(null, null); return }
         stopReplies.add(done)
+        if (!stopRequested) stopSource = source
         stopRequested = true
         val interrupt = cancelBlockedRead
         if (interrupt != null) microphoneInterrupt.execute { runCatching { interrupt() } }
@@ -294,9 +296,10 @@ class RecordingService : Service() {
             if (failure != null) {
                 if (capture?.snapshot()?.state == "resuming") capture.resumeFailed() else capture?.fail()
             }
-            else if (explicitlyStopped) capture?.stop()
+            else if (explicitlyStopped && NativeRuntime.stopSource == "user") capture?.stop()
             else if (capture?.snapshot()?.state != "needs_user_action")
-                capture?.stop(source = "native_observation", reason = "capture_ended_without_user_stop")
+                capture?.stop(source = "native_observation",
+                    reason = if (explicitlyStopped) "start_failed_cleanup" else "capture_ended_without_user_stop")
         } catch (e: Exception) { return e.message ?: "Finalization failed; original retained" }
         return failure
     }

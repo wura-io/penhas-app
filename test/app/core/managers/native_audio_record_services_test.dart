@@ -274,7 +274,8 @@ void main() {
       () async {
     String? startedSession;
     var reads = 0;
-    var stops = 0;
+    var cleanups = 0;
+    var userStops = 0;
     messenger.setMockMethodCallHandler(events, (_) async => null);
     messenger.setMockMethodCallHandler(methods, (call) async {
       if (call.method == 'configuredOwner') return 'owner';
@@ -288,8 +289,9 @@ void main() {
         throw PlatformException(
             code: 'snapshot', message: 'session read failed');
       }
-      if (call.method == 'stop') {
-        stops++;
+      if (call.method == 'stop' || call.method == 'cleanupStart') {
+        if (call.method == 'stop') userStops++;
+        if (call.method == 'cleanupStart') cleanups++;
         expect((call.arguments as Map)['session'], startedSession);
         return {'state': 'stopped', 'session': startedSession};
       }
@@ -298,7 +300,47 @@ void main() {
     final recorder = _GrantedRecorder();
     try {
       await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
-      expect(stops, 1);
+      expect(cleanups, 1);
+      expect(userStops, 0);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('failed start after interruption never signs an explicit user stop',
+      () async {
+    String? session;
+    var reads = 0;
+    var cleanups = 0;
+    var userStops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        return ++reads <= 2
+            ? {'state': 'idle'}
+            : {'state': 'interrupted', 'session': session};
+      }
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        throw PlatformException(code: 'route_changed');
+      }
+      if (call.method == 'cleanupStart') {
+        cleanups++;
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'interrupted', 'session': session};
+      }
+      if (call.method == 'stop') {
+        userStops++;
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
+      expect(cleanups, 1);
+      expect(userStops, 0);
     } finally {
       await recorder.dispose();
     }

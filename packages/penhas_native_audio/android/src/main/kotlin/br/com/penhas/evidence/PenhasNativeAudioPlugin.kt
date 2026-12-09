@@ -36,6 +36,9 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
             "stop" -> stop(call.argument<String>("session")) { error, terminal ->
                 if (error == null) result.success(terminal) else result.error("recording", error, null)
             }
+            "cleanupStart" -> cleanupStart(call.argument<String>("session")) { error, terminal ->
+                if (error == null) result.success(terminal) else result.error("recording", error, null)
+            }
             "pause", "resume" -> control(call, result)
             "suspend" -> stop(null) { _, _ -> perform(call, result) }
             "configure", "configuredOwner", "list", "retry", "recoveryHistory" -> perform(call, result)
@@ -50,6 +53,7 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
         NativeRuntime.active = true
         NativeRuntime.activeSession = call.argument<String>("session")
         NativeRuntime.stopRequested = false
+        NativeRuntime.stopSource = "user"
         NativeRuntime.startReply = { error -> if (error == null) result.success(null) else result.error("recording", error, null) }
         val intent = Intent(context, RecordingService::class.java)
             .putExtra("session", call.argument<String>("session"))
@@ -99,7 +103,24 @@ class PenhasNativeAudioPlugin : FlutterPlugin, MethodChannel.MethodCallHandler, 
             }
             return
         }
-        NativeRuntime.requestStop(expectedSession, done)
+        NativeRuntime.requestStop(expectedSession, done = done)
+    }
+    private fun cleanupStart(expectedSession: String?, done: (String?, Map<String, Any>?) -> Unit) {
+        if (expectedSession == null) { done("Recording session is unavailable", null); return }
+        if (NativeRuntime.shouldConfirmStoredSession(expectedSession)) {
+            NativeRuntime.io.execute {
+                try {
+                    NativeRuntime.restore(context)
+                    val owner = Credentials.load(context)?.getString("owner")
+                        ?: error("Recording account is unavailable")
+                    val store = evidenceStore(context)
+                    val state = store.inactiveSession(expectedSession, owner)
+                    main.post { done(null, state.channelState()) }
+                } catch (error: Exception) {
+                    main.post { done(error.message ?: "Recording cleanup not confirmed", null) }
+                }
+            }
+        } else NativeRuntime.requestStop(expectedSession, source = "native_observation", done = done)
     }
     private fun perform(call: MethodCall, result: MethodChannel.Result) {
         NativeRuntime.io.execute {

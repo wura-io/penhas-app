@@ -310,6 +310,15 @@ final class NativeAudio {
         return confirmed.channelState
     }
 
+    func cleanupStart(session: String) throws -> [String: Any] {
+        if let capture, capture.id.caseInsensitiveCompare(session) == .orderedSame {
+            try stop(failed: true)
+        }
+        guard let credentials = try Credentials.load() else { throw StoreError.invalid }
+        let store = try environment()
+        return try store.inactiveSession(session, owner: credentials.owner).channelState
+    }
+
     private func fail(_ message: String) {
         do { try stop(failed: true) }
         catch {
