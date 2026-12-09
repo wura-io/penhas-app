@@ -94,6 +94,12 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
             recoveryWarnings: warnings,
             gaps: event.gaps);
       });
+      if (event.status == 'stopped' &&
+          !_stopping &&
+          !_startFailed &&
+          !_stopFailed) {
+        unawaited(_stopRecording());
+      }
     }, onError: (_) {
       if (!mounted) return;
       setState(() => _audioActivity = AudioActivity(
