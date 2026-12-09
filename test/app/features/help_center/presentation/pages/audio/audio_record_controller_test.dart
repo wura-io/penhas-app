@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
@@ -44,5 +46,22 @@ void main() {
     verify(() => service.dispose()).called(1);
     verify(() => navigator.pop(false)).called(1);
     verifyNever(() => navigator.pop(true));
+  });
+
+  test('confirmed stop closes with success while cleanup remains pending',
+      () async {
+    final cleaning = Completer<void>();
+    when(() => service.stop()).thenAnswer((_) async {});
+    when(() => service.dispose()).thenAnswer((_) => cleaning.future);
+
+    final stopping = controller.stopAudioRecord();
+    try {
+      await expectLater(
+          stopping.timeout(const Duration(milliseconds: 200)), completes);
+      verify(() => navigator.pop(true)).called(1);
+    } finally {
+      cleaning.complete();
+      await stopping;
+    }
   });
 }
