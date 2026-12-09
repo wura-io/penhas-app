@@ -101,4 +101,16 @@ class RecordingStopResultTest {
 
         assertEquals(listOf("A"), sessions)
     }
+
+    @Test fun completedSessionCanBeConfirmedWhileAnotherCaptureRemainsActive() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "B"
+        NativeRuntime.stopRequested = false
+
+        assertEquals(true, NativeRuntime.shouldConfirmStoredSession("A"))
+        assertEquals(false, NativeRuntime.shouldConfirmStoredSession("B"))
+        assertEquals(false, NativeRuntime.stopRequested)
+        NativeRuntime.active = false
+        NativeRuntime.activeSession = null
+    }
 }

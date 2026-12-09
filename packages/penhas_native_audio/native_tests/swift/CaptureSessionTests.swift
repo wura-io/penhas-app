@@ -45,6 +45,20 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertThrowsError(try store.confirmStop(session, owner: "a"))
     }
 
+    func testPriorSessionCanBeConfirmedWithoutStoppingNewCapture() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let prior = UUID().uuidString
+        try CaptureSession(store: store, owner: "a", session: prior,
+                           sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10).stop()
+        let current = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+
+        XCTAssertEqual(try store.confirmStop(prior, owner: "a").id, prior)
+        XCTAssertEqual(try current.snapshot().state, "starting")
+    }
+
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
