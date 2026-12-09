@@ -74,8 +74,9 @@ Future<({String token, String endpoint, String owner})> _recordingIdentity(
 }
 
 Future<void> configureNativeAudio(IApiServerConfigure configuration,
-    {http.Client? client}) async {
+    {http.Client? client, bool Function()? isSessionCurrent}) async {
   final identity = await _recordingIdentity(configuration, client: client);
+  if (isSessionCurrent != null && !isSessionCurrent()) return;
   await PenhasNativeAudio().configure(
       endpoint: identity.endpoint,
       token: identity.token,

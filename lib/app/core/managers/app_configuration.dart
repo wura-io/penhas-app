@@ -177,13 +177,26 @@ class AppConfiguration extends ChangeNotifier
   @override
   Future<void> saveApiToken({required String? token}) {
     ++_sessionRevision;
+    final revision = _sessionRevision;
     _tokenRequestVersion++;
     final release = _beginSessionTransition();
-    return _serializeSession(() async {
+    final persisted = _serializeSession(() async {
       try {
         await _saveApiToken(token, onPublished: release);
       } finally {
         release();
+      }
+    });
+    if (token == null || token.isEmpty) return persisted;
+    return persisted.then((_) async {
+      if (revision != _sessionRevision || sessionTransitionPending) return;
+      try {
+        await configureNativeAudio(ApiServerConfigure(appConfiguration: this),
+            client: _nativeAudioClient,
+            isSessionCurrent: () =>
+                revision == _sessionRevision && !sessionTransitionPending);
+      } catch (error, stack) {
+        logError(error, stack);
       }
     });
   }
@@ -207,17 +220,6 @@ class AppConfiguration extends ChangeNotifier
     await _storage.put(_tokenKey, token);
     notifyListeners();
     onPublished();
-    if (token != null && token.isNotEmpty) {
-      // Prepare while login has connectivity, rather than when capture starts.
-      // Inactive/restricted accounts can still log in; capture reports missing
-      // preparation, and the mainboard retries after account activation.
-      try {
-        await configureNativeAudio(ApiServerConfigure(appConfiguration: this),
-            client: _nativeAudioClient);
-      } catch (e, stack) {
-        logError(e, stack);
-      }
-    }
     return;
   }
 

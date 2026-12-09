@@ -524,6 +524,42 @@ void main() {
       expect(configuration.sessionTransitionPending, isFalse);
     });
 
+    test('logout does not wait for audio identity HTTP after login publishes',
+        () async {
+      final identityRequested = Completer<void>();
+      final identityResponse = Completer<http.Response>();
+      final storage = _MemoryStorage();
+      when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {});
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final configuration = AppConfiguration(
+          storage: storage,
+          hive: mockHive,
+          flutterBackgroundService: MockBackgroundService(),
+          nativeAudioClient: MockClient((_) {
+            identityRequested.complete();
+            return identityResponse.future;
+          }));
+
+      final login = configuration.saveApiToken(token: 'new-session');
+      await identityRequested.future.timeout(const Duration(seconds: 1));
+      final logout = configuration.logout();
+      try {
+        await logout.timeout(const Duration(milliseconds: 200));
+        expect(storage.data[apiTokenKey], isNull);
+      } finally {
+        identityResponse.complete(http.Response('unavailable', 503));
+        await login;
+        await logout;
+      }
+    });
+
     test('logout waits for a token write that started first', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(

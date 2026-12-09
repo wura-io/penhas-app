@@ -70,4 +70,39 @@ void main() {
     await expectLater(
         configureNativeAudio(config, client: client), throwsStateError);
   });
+
+  test('a stale identity response cannot configure native credentials',
+      () async {
+    var current = true;
+    var configurations = 0;
+    TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(const MethodChannel('penhas/evidence'),
+            (call) async {
+      if (call.method == 'configuredOwner') return null;
+      if (call.method == 'configure') configurations++;
+      return null;
+    });
+    addTearDown(() => TestDefaultBinaryMessengerBinding
+        .instance.defaultBinaryMessenger
+        .setMockMethodCallHandler(
+            const MethodChannel('penhas/evidence'), null));
+    final client = MockClient((_) async {
+      const issuer = 'https://identity.test/legacy';
+      const subject = '1';
+      current = false;
+      return http.Response(
+          jsonEncode({
+            'issuer': issuer,
+            'subject': subject,
+            'owner':
+                sha256.convert(utf8.encode('$issuer\n$subject')).toString(),
+          }),
+          200);
+    });
+
+    await configureNativeAudio(Configuration(),
+        client: client, isSessionCurrent: () => current);
+
+    expect(configurations, 0);
+  });
 }
