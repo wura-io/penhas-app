@@ -34,10 +34,11 @@ class AudioDeleteFailure implements Exception {
 }
 
 class AudioErrorNotice {
-  const AudioErrorNotice(this.message, {this.audio});
+  const AudioErrorNotice(this.message, {this.audio, this.fromDeletion = false});
 
   final String message;
   final AudioEntity? audio;
+  final bool fromDeletion;
   String? get audioId => audio?.id;
   bool get fromAudio => audio != null;
 }
@@ -47,7 +48,9 @@ class AudiosController extends _AudiosControllerBase with _$AudiosController {
     required IAudiosRepository audiosRepository,
     required IAudioPlayServices audioPlayServices,
     required IAudioSyncManager audioSyncManager,
-  }) : super(audiosRepository, audioPlayServices, audioSyncManager);
+    Duration deleteRefreshTimeout = const Duration(seconds: 30),
+  }) : super(audiosRepository, audioPlayServices, audioSyncManager,
+            deleteRefreshTimeout);
 }
 
 abstract class _AudiosControllerBase with Store, MapFailureMessage {
@@ -55,11 +58,13 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     this._audiosRepository,
     this._audioPlayer,
     this._audioSyncManager,
+    this._deleteRefreshTimeout,
   );
 
   final IAudioPlayServices _audioPlayer;
   final IAudiosRepository _audiosRepository;
   final IAudioSyncManager _audioSyncManager;
+  final Duration _deleteRefreshTimeout;
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
   int _loadVersion = 0;
@@ -68,6 +73,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   List<AudioPlayTileEntity> _lastPendingTiles = [];
   bool _disposed = false;
   bool _deleteRefreshPending = false;
+  bool _deleteReplacementStarted = false;
   bool _listenerRefreshQueued = false;
 
   @observable
@@ -82,9 +88,11 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   @observable
   AudioErrorNotice? lastError;
 
-  void publishError(String message, {AudioEntity? audio}) {
+  void publishError(String message,
+      {AudioEntity? audio, bool fromDeletion = false}) {
     errorMessage = message;
-    lastError = AudioErrorNotice(message, audio: audio);
+    lastError =
+        AudioErrorNotice(message, audio: audio, fromDeletion: fromDeletion);
   }
 
   @observable
@@ -207,19 +215,22 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     await response.fold(
       (failure) async {
         final message = mapFailureMessage(failure);
-        publishError(message);
+        publishError(message, fromDeletion: true);
         throw AudioDeleteFailure(message);
       },
       (session) async {
         _deleteRefreshPending = true;
         try {
           _reloadPage();
-          if (!await _awaitLatestReload()) throw AudioDeleteRefreshFailure();
+          if (!await _awaitLatestReload().timeout(_deleteRefreshTimeout)) {
+            throw AudioDeleteRefreshFailure();
+          }
         } catch (error) {
           if (error is AudioDeleteRefreshFailure) rethrow;
           throw AudioDeleteRefreshFailure(error);
         } finally {
           _deleteRefreshPending = false;
+          _deleteReplacementStarted = false;
           if (_listenerRefreshQueued) {
             _listenerRefreshQueued = false;
             if (!_disposed) _refreshFromListener();
@@ -254,7 +265,12 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   void _refreshFromListener() {
     if (_deleteRefreshPending) {
-      _listenerRefreshQueued = true;
+      if (!_deleteReplacementStarted) {
+        _deleteReplacementStarted = true;
+        unawaited(loadPage());
+      } else {
+        _listenerRefreshQueued = true;
+      }
       return;
     }
     unawaited(loadPage());

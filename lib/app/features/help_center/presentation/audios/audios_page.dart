@@ -75,13 +75,19 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   }
 
   void _scheduleQueuedErrors() {
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!_isVisible || _selectingAudioMenu != null) return;
-      for (final error in _queuedErrors) {
-        showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
-      }
-      _queuedErrors.clear();
-    });
+    if (_isVisible && _selectingAudioMenu == null) {
+      _flushQueuedErrors();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _flushQueuedErrors());
+    }
+  }
+
+  void _flushQueuedErrors() {
+    if (!_isVisible || _selectingAudioMenu != null) return;
+    for (final error in _queuedErrors) {
+      showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
+    }
+    _queuedErrors.clear();
   }
 
   @override
@@ -210,7 +216,7 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         }
         return;
       }
-      if (!_isVisible && _deleting) return;
+      if (!_isVisible && _deleting && error.fromDeletion) return;
       _queuedErrors.add(error);
       _scheduleQueuedErrors();
     });

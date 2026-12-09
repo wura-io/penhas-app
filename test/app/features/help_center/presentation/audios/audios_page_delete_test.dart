@@ -191,6 +191,27 @@ void main() {
         findsOneWidget);
   });
 
+  testWidgets('idle audio failure schedules its own feedback frame',
+      (tester) async {
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    expect(tester.binding.hasScheduledFrame, isFalse);
+
+    await tester.runAsync(() async {
+      controller.publishError(
+          'O servidor está com problema neste momento, tente novamente.',
+          audio: recordings.first);
+      await Future<void>.delayed(Duration.zero);
+    });
+    expect(tester.binding.hasScheduledFrame, isTrue);
+    await tester.pumpAndSettle();
+    expect(
+        find.text(
+            'O servidor está com problema neste momento, tente novamente.'),
+        findsOneWidget);
+  });
+
   testWidgets('options remain scrollable with playback error on a short screen',
       (tester) async {
     tester.view.physicalSize = const Size(320, 240);
@@ -420,7 +441,7 @@ void main() {
     expect(find.text('Falha da primeira gravação'), findsOneWidget);
     ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first))
         .hideCurrentSnackBar();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     expect(find.text('Falha da segunda gravação'), findsOneWidget);
   });
 
@@ -600,7 +621,7 @@ void main() {
         findsOneWidget);
     ScaffoldMessenger.of(tester.element(find.byType(Scaffold).first))
         .hideCurrentSnackBar();
-    await tester.pump(const Duration(milliseconds: 400));
+    await tester.pumpAndSettle();
     expect(find.text('Não foi possível apagar o áudio. Tente novamente.'),
         findsOneWidget);
   });
@@ -640,6 +661,42 @@ void main() {
     Navigator.of(page).pop();
     await tester.pumpAndSettle();
     expect(find.text('Esse áudio foi apagado'), findsNothing);
+  });
+
+  testWidgets('playback error during hidden deletion is shown on return',
+      (tester) async {
+    final deleted = Completer<Either<Failure, ValidField>>();
+    final playback = Completer<Either<Failure, AudioEntity>>();
+    when(() => repository.delete(any())).thenAnswer((_) => deleted.future);
+    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
+        .thenAnswer((_) => playback.future);
+    await tester
+        .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('Ouvir áudio'));
+    await tester.pump();
+    await tester.tap(find.byTooltip('Mais opções'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Apagar').last);
+    await tester.pump();
+    final page = tester.element(find.byType(AudiosPage));
+    unawaited(Navigator.of(page).push(MaterialPageRoute<void>(
+        builder: (_) => const Scaffold(body: Text('Outra rota')))));
+    await tester.pumpAndSettle();
+
+    playback.complete(left(ServerFailure()));
+    await tester.pump();
+    Navigator.of(page).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+    expect(
+        find.text(
+            'O servidor está com problema neste momento, tente novamente.'),
+        findsOneWidget);
+    deleted.complete(right(const ValidField(message: '')));
+    await tester.pumpAndSettle();
   });
 
   testWidgets('failed deletion does not leave an error on a hidden route',

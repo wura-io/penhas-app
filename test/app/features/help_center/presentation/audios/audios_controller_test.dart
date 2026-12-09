@@ -461,11 +461,86 @@ void main() {
         await Future<void>.delayed(Duration.zero);
       }
       first.complete(right(const AudioModel(audioList: [], message: '')));
+      after.complete(right(const AudioModel(audioList: [], message: '')));
       try {
         await deletion.timeout(const Duration(milliseconds: 250));
-        expect(fetches, 2);
+        expect(fetches, 3);
       } finally {
-        after.complete(right(const AudioModel(audioList: [], message: '')));
+        if (!after.isCompleted) {
+          after.complete(right(const AudioModel(audioList: [], message: '')));
+        }
+      }
+    });
+
+    test('a listener replacement can finish deletion when first reload stalls',
+        () async {
+      const nativeEvents = MethodChannel('penhas/evidence/events');
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(nativeEvents, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(nativeEvents, null));
+      final updates = StreamController<TaskUpdate>.broadcast();
+      addTearDown(updates.close);
+      when(() => audioSyncManager.updates).thenAnswer((_) => updates.stream);
+      when(() => audioPlayServices.dispose()).thenAnswer((_) async {});
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      final stalled = Completer<Either<Failure, AudioModel>>();
+      final replacement = Completer<Either<Failure, AudioModel>>();
+      var fetches = 0;
+      when(() => audiosRepository.fetch()).thenAnswer(
+          (_) => ++fetches == 1 ? stalled.future : replacement.future);
+      sut.initUpdatesListener();
+      addTearDown(sut.dispose);
+
+      final deletion = sut.delete(audioReference);
+      await untilCalled(() => audiosRepository.fetch());
+      for (var i = 0; i < 3; i++) {
+        updates.add(TaskStatusUpdate(
+            UploadTask(
+                taskId: 'chunk-$i',
+                filename: 'audio.aac',
+                url: 'https://example.test/upload'),
+            TaskStatus.complete));
+        await Future<void>.delayed(Duration.zero);
+      }
+      try {
+        expect(fetches, 2);
+        replacement.complete(
+            right(const AudioModel(audioList: [], message: 'Atualizado')));
+        await deletion.timeout(const Duration(milliseconds: 250));
+      } finally {
+        if (!replacement.isCompleted) {
+          replacement.complete(
+              right(const AudioModel(audioList: [], message: 'Atualizado')));
+        }
+        stalled.complete(
+            right(const AudioModel(audioList: [], message: 'Obsoleto')));
+      }
+      expect(loadedTiles(sut.currentState), isEmpty);
+    });
+
+    test('deletion reports incomplete refresh if no reload ever settles',
+        () async {
+      final stalled = Completer<Either<Failure, AudioModel>>();
+      when(() => audiosRepository.fetch()).thenAnswer((_) => stalled.future);
+      when(() => audiosRepository.delete(any()))
+          .thenAnswer((_) async => right(const ValidField(message: '')));
+      sut = AudiosController(
+        audiosRepository: audiosRepository,
+        audioPlayServices: audioPlayServices,
+        audioSyncManager: audioSyncManager,
+        deleteRefreshTimeout: const Duration(milliseconds: 30),
+      );
+
+      try {
+        await expectLater(
+          sut.delete(audioReference),
+          throwsA(isA<AudioDeleteRefreshFailure>().having(
+              (error) => error.cause, 'cause', isA<TimeoutException>())),
+        );
+      } finally {
+        stalled.complete(right(const AudioModel(audioList: [], message: '')));
       }
     });
 
