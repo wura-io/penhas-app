@@ -81,4 +81,21 @@ class RecordingStopResultTest {
         NativeRuntime.activeSession = null
     }
 
+    @Test fun stopInterruptsAReadWaitingForTheFirstSample() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "A"
+        NativeRuntime.stopRequested = false
+        var interruptions = 0
+        NativeRuntime.cancelBlockedRead = { interruptions++ }
+
+        NativeRuntime.requestStop("A") { _, _ -> }
+
+        assertEquals(1, interruptions)
+        assertEquals(true, NativeRuntime.stopRequested)
+        NativeRuntime.cancelBlockedRead = null
+        NativeRuntime.stopReplies.clear()
+        NativeRuntime.active = false
+        NativeRuntime.activeSession = null
+    }
+
 }
