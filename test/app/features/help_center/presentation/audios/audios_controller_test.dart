@@ -237,19 +237,28 @@ void main() {
     test('pull refresh finishes after a replacement without stale queue data',
         () async {
       final stalePending = Completer<List<Map<String, String>>>();
+      final currentPending = Completer<List<Map<String, String>>>();
+      final currentStarted = Completer<void>();
       var reads = 0;
       when(() => audioSyncManager.pendingUploads()).thenAnswer((_) {
         if (++reads == 1) return stalePending.future;
-        return Future.value([]);
+        currentStarted.complete();
+        return currentPending.future;
       });
       final staleRefresh = sut.loadPage();
       await untilCalled(() => audioSyncManager.pendingUploads());
       final replacement = sut.loadPage();
+      await currentStarted.future;
+      var finished = false;
+      final observed = staleRefresh.then((_) => finished = true);
+      await Future<void>.delayed(Duration.zero);
+      expect(finished, isFalse);
+      currentPending.complete([]);
       await replacement;
 
       try {
         await expectLater(
-            staleRefresh.timeout(const Duration(milliseconds: 200)), completes);
+            observed.timeout(const Duration(milliseconds: 200)), completes);
       } finally {
         stalePending.complete([]);
         await staleRefresh;
