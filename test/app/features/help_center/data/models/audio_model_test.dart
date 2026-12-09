@@ -8,6 +8,18 @@ void main() {
   setUp(() {});
 
   group('AudioModel', () {
+    test('reads capture order and first-segment time, not the last segment',
+        () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['recording_number'] = 7;
+      data['capture_started_at'] = '2020-08-15T17:20:00Z';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.recordingNumber, 7);
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:20:00Z').toLocal());
+    });
+
     test('should return a valid list of AudioEntity from a valid Json',
         () async {
       // arrange

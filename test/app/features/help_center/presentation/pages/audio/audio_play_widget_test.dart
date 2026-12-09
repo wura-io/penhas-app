@@ -12,10 +12,11 @@ void main() {
   // not, so initialize it explicitly for the tests.
   setUpAll(() => initializeDateFormatting('pt_BR'));
 
-  AudioEntity audio({DateTime? createdAt}) => AudioEntity(
+  AudioEntity audio({DateTime? createdAt, int? recordingNumber}) => AudioEntity(
         id: 'event.aac',
         audioDuration: '1m30s',
         createdAt: createdAt,
+        recordingNumber: recordingNumber,
         canPlay: false,
         isRequested: false,
         isRequestGranted: false,
@@ -36,6 +37,28 @@ void main() {
   }
 
   group(AudioPlayWidget, () {
+    testWidgets('shows captured sequence and local date with time',
+        (tester) async {
+      tester.view.physicalSize = const Size(390, 844);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      final captured = DateTime(2023, 2, 3, 14, 44);
+      await pump(
+        tester,
+        AudioPlayTileEntity(
+          audio: audio(createdAt: captured, recordingNumber: 3),
+          description: 'Aguardando autorização para realizar o download do áudio',
+          onPlayAudio: (_) {},
+          onActionSheet: (_) {},
+        ),
+      );
+      expect(find.text('Gravação 3'), findsOneWidget);
+      expect(find.text(DateFormat.yMd('pt_BR').add_Hm().format(captured)),
+          findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
+
     testWidgets('uploading tile shows spinner, progress bar and no controls',
         (tester) async {
       final tile = AudioPlayTileEntity(
@@ -99,7 +122,7 @@ void main() {
       expect(find.byIcon(Icons.cloud_off), findsNothing);
     });
 
-    testWidgets('confirmed tile renders the recording date (pt_BR)',
+    testWidgets('confirmed tile renders recording date and time (pt_BR)',
         (tester) async {
       final createdAt = DateTime(2023, 2, 3, 14, 44);
       final tile = AudioPlayTileEntity(
@@ -112,7 +135,7 @@ void main() {
       await pump(tester, tile);
 
       expect(
-        find.text(DateFormat.yMd('pt_BR').format(createdAt)),
+        find.text(DateFormat.yMd('pt_BR').add_Hm().format(createdAt)),
         findsOneWidget,
       );
     });
@@ -132,6 +155,7 @@ void main() {
 
       expect(tester.takeException(), isNull);
       expect(find.textContaining('/'), findsNothing);
+      expect(find.textContaining('Gravação '), findsNothing);
     });
   });
 }

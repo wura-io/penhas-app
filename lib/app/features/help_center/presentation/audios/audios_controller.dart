@@ -233,7 +233,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
       audio: AudioEntity(
         id: pending['taskId'] ?? '',
         audioDuration: null,
-        createdAt: DateTime.now(),
+        createdAt: null,
         canPlay: false,
         isRequested: false,
         isRequestGranted: false,
