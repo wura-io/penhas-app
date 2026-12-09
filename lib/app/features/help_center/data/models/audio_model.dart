@@ -61,9 +61,24 @@ class _AudioModelParseData {
   }
 
   static DateTime? parseDate(String date) {
+    final calendar = RegExp(r'^(\d{4})-(\d{2})-(\d{2})[Tt ]').firstMatch(date);
+    if (calendar != null) {
+      final year = int.parse(calendar[1]!);
+      final month = int.parse(calendar[2]!);
+      final day = int.parse(calendar[3]!);
+      final checked = DateTime.utc(year, month, day);
+      if (checked.year != year ||
+          checked.month != month ||
+          checked.day != day) {
+        return null;
+      }
+    }
     String utcDate = date;
-    if (!RegExp(r'(Z|[+-]\d{2}:\d{2})$', caseSensitive: false)
-        .hasMatch(utcDate)) {
+    final offset = RegExp(r'([+-])(\d{2})(?::?(\d{2}))?$').firstMatch(date);
+    if (offset != null && RegExp(r'[Tt ]\d{2}:\d{2}').hasMatch(date)) {
+      utcDate =
+          '${date.substring(0, offset.start)}${offset[1]}${offset[2]}:${offset[3] ?? '00'}';
+    } else if (!utcDate.toUpperCase().endsWith('Z')) {
       utcDate = '${utcDate}Z';
     }
     try {

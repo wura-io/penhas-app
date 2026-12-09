@@ -39,6 +39,27 @@ void main() {
       expect(audio.createdAt, DateTime.parse('2020-08-15T17:23:06Z').toLocal());
     });
 
+    test('out-of-calendar date falls back instead of normalizing', () async {
+      final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+      final data = (json['rows'] as List<dynamic>).first['data'];
+      data['capture_started_at'] = '2020-08-32T17:20:00Z';
+
+      final audio = AudioModel.fromJson(json).audioList.first;
+      expect(audio.createdAt, DateTime.parse('2020-08-15T17:23:06Z').toLocal());
+    });
+
+    for (final offset in ['-0300', '-03']) {
+      test('accepts a valid timezone suffix $offset', () async {
+        final json = await JsonUtil.getJson(from: 'audios/audios_fetch.json');
+        final data = (json['rows'] as List<dynamic>).first['data'];
+        data['capture_started_at'] = '2020-08-15T17:20:00$offset';
+
+        final audio = AudioModel.fromJson(json).audioList.first;
+        expect(audio.createdAt,
+            DateTime.parse('2020-08-15T17:20:00-03:00').toLocal());
+      });
+    }
+
     for (final input in ['7', 'not-an-integer']) {
       test('optional recording number $input does not reject the audio list',
           () async {
