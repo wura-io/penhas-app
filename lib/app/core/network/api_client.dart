@@ -25,6 +25,7 @@ abstract class IApiProvider {
     Map<String, String> headers,
     Map<String, String?> parameters,
     ApiContentType? contentType,
+    String? expectedToken,
   });
 
   Future<String> post({
@@ -33,6 +34,7 @@ abstract class IApiProvider {
     Map<String, String?> parameters,
     ApiContentType? contentType,
     String? body,
+    String? expectedToken,
   });
 
   Future<String> put({
@@ -46,6 +48,7 @@ abstract class IApiProvider {
   Future<String> delete({
     required String path,
     Map<String, String?> parameters,
+    String? expectedToken,
   });
 
   Future<String> upload({
@@ -109,6 +112,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String> headers = const {},
     Map<String, String?> parameters = const {},
     ApiContentType? contentType,
+    String? expectedToken,
   }) async {
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.get,
@@ -117,6 +121,7 @@ class ApiProvider implements IApiProvider {
       headers: headers,
       parameters: parameters,
       contentType: contentType,
+      expectedToken: expectedToken,
     );
 
     final response = await _parseResponse(streamedResponse);
@@ -130,6 +135,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String?> parameters = const {},
     ApiContentType? contentType,
     String? body,
+    String? expectedToken,
   }) async {
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.post,
@@ -138,6 +144,7 @@ class ApiProvider implements IApiProvider {
       headers: headers,
       parameters: parameters,
       contentType: contentType,
+      expectedToken: expectedToken,
     );
 
     final response = await _parseResponse(streamedResponse);
@@ -169,6 +176,7 @@ class ApiProvider implements IApiProvider {
   Future<String> delete({
     required String path,
     Map<String, String?> parameters = const {},
+    String? expectedToken,
   }) async {
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.delete,
@@ -177,6 +185,7 @@ class ApiProvider implements IApiProvider {
       headers: const {},
       parameters: parameters,
       contentType: null,
+      expectedToken: expectedToken,
     );
 
     final response = await _parseResponse(streamedResponse);
@@ -237,8 +246,9 @@ extension _ApiProvider on ApiProvider {
     required String body,
     Map<String, String> headers = const {},
     Map<String, String?> parameters = const {},
+    String? expectedToken,
   }) async {
-    final header = await _setupHttpHeader(headers, contentType);
+    final header = await _setupHttpHeader(headers, contentType, expectedToken);
     final uriRequest = _setupHttpRequest(
       path: path,
       queryParameters: parameters,
@@ -263,10 +273,21 @@ extension _ApiProvider on ApiProvider {
   Future<Map<String, String>> _setupHttpHeader([
     Map<String, String> headers = const {},
     ApiContentType? contentType,
+    String? expectedToken,
   ]) async {
+    final token = await _serverConfiguration.apiToken ?? '';
+    if (expectedToken != null && expectedToken != token) {
+      throw ApiProviderSessionError();
+    }
+    final userAgent = await _serverConfiguration.userAgent;
+    if (expectedToken != null &&
+        ((await _serverConfiguration.apiToken ?? '') != token ||
+            (headers['X-Api-Key'] != null && headers['X-Api-Key'] != token))) {
+      throw ApiProviderSessionError();
+    }
     final Map<String, String> httpHeaders = {
-      'X-Api-Key': await _serverConfiguration.apiToken ?? '',
-      'User-Agent': await _serverConfiguration.userAgent,
+      'X-Api-Key': token,
+      'User-Agent': userAgent,
       'Content-Type': contentType?.value ?? ApiContentType.formUrlEncoded.value,
       ...headers,
     };

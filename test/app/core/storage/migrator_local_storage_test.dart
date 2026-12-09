@@ -110,6 +110,18 @@ void main() {
       },
     );
 
+    test('missing key does not write null or delete shared preferences',
+        () async {
+      const key = 'br.com.penhas.logoutCleanupPending';
+      when(() => secureLocalStorage.hasKey(key)).thenAnswer((_) async => false);
+      when(() => sharedPreferencesStorage.get(key))
+          .thenAnswer((_) async => null);
+
+      expect(await migratorLocalStorage.get(key), isNull);
+      verifyNever(() => secureLocalStorage.put(key, null));
+      verifyNever(() => sharedPreferencesStorage.delete(key));
+    });
+
     test(
       'when key not exists `get` should set value from `sharedPreferencesStorage`',
       () async {

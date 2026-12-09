@@ -3,9 +3,13 @@ import 'dart:async';
 import 'package:dartz/dartz.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/error/failures.dart';
+import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
+import 'package:penhas/app/features/feed/data/repositories/tweet_repository.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_engage_request_option.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_entity.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_request_option.dart';
@@ -21,12 +25,23 @@ class MockTweetFilterPreference extends Mock implements TweetFilterPreference {}
 class _SessionConfiguration extends ChangeNotifier
     implements IApiServerConfigure {
   String token = 'old-session';
+  bool failNextTokenRead = false;
+  void Function(int)? onTokenRead;
+  int tokenReads = 0;
 
   @override
   Uri get baseUri => Uri.parse('https://api.penhas.com.br');
 
   @override
-  Future<String?> get apiToken async => token;
+  Future<String?> get apiToken async {
+    final current = token;
+    onTokenRead?.call(++tokenReads);
+    if (failNextTokenRead) {
+      failNextTokenRead = false;
+      throw StateError('temporary storage error');
+    }
+    return current;
+  }
 
   @override
   Future<String> get userAgent async => 'test';
@@ -156,13 +171,18 @@ void main() {
           configuration: configuration,
         );
         final response = Completer<Either<Failure, TweetSessionEntity>>();
-        when(() => repository.fetch(option: any(named: 'option')))
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
             .thenAnswer((_) => response.future);
         final timeline = <FeedCache>[];
         final subscription = sut.tweetList().listen(timeline.add);
         addTearDown(subscription.cancel);
 
         final pending = sut.fetchNewestTweet();
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
         configuration.logout();
         response.complete(right(firstSessionResponse));
         final result = await pending;
@@ -180,19 +200,123 @@ void main() {
           configuration: configuration,
         );
         final response = Completer<Either<Failure, TweetSessionEntity>>();
-        when(() => repository.fetch(option: any(named: 'option')))
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
             .thenAnswer((_) => response.future);
         final timeline = <FeedCache>[];
         final subscription = sut.tweetList().listen(timeline.add);
         addTearDown(subscription.cancel);
 
         final pending = sut.fetchNewestTweet();
-        await untilCalled(() => repository.fetch(option: any(named: 'option')));
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
         configuration.token = 'new-session';
         response.complete(right(firstSessionResponse));
 
         expect((await pending).isLeft(), isTrue);
-        expect(timeline, isEmpty);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline, isNotEmpty);
+        expect(timeline.every((cache) => cache.tweets.isEmpty), isTrue);
+      });
+      test('new token cannot paginate a cache owned by the previous token',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        configuration.token = 'new-session';
+
+        expect((await sut.fetchOldestTweet()).isLeft(), isTrue);
+        verify(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: 'old-session')).called(1);
+        final recovery = await sut.fetchNewestTweet();
+        expect(recovery.isRight(), isTrue);
+        final options = verify(() => repository.fetch(
+            option: captureAny(named: 'option'),
+            expectedToken: 'new-session')).captured;
+        expect((options.single as TweetRequestOption).nextPageToken, isNull);
+      });
+
+      test('temporary credential read failure keeps the old cache visible',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        await Future<void>.delayed(Duration.zero);
+        final count = timeline.length;
+        final delayed = Completer<Either<Failure, TweetSessionEntity>>();
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) => delayed.future);
+
+        final pending = sut.fetchNewestTweet();
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
+        configuration.failNextTokenRead = true;
+        delayed.complete(right(secondSessionResponse));
+        expect((await pending).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline, hasLength(count));
+        expect(timeline.last.tweets, firstSessionResponse.tweets);
+      });
+
+      test('reload rejects an earlier fetch after the filter is replaced',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final first = Completer<Either<Failure, TweetSessionEntity>>();
+        final second = Completer<Either<Failure, TweetSessionEntity>>();
+        var requests = 0;
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) => ++requests == 1 ? first.future : second.future);
+        final pending = sut.fetchNewestTweet();
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
+        final reload = sut.reloadTweetFeed();
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
+        first.complete(right(firstSessionResponse));
+
+        expect((await pending).isLeft(), isTrue);
+        second.complete(right(secondSessionResponse));
+        final refreshed = await reload;
+        expect(refreshed.isRight(), isTrue);
+        refreshed.fold((_) => fail('expected a fresh feed'), (cache) {
+          expect(cache.tweets, containsAll(secondSessionResponse.tweets));
+          expect(
+              cache.tweets, isNot(contains(firstSessionResponse.tweets.first)));
+        });
       });
       test('credential change before notification discards old like result',
           () async {
@@ -202,19 +326,49 @@ void main() {
           filterPreference: filterPreference,
           configuration: configuration,
         );
-        when(() => repository.fetch(option: any(named: 'option')))
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
             .thenAnswer((_) async => right(firstSessionResponse));
         await sut.fetchNewestTweet();
         final response = Completer<Either<Failure, TweetEntity>>();
-        when(() => repository.like(option: any(named: 'option')))
+        when(() => repository.like(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
             .thenAnswer((_) => response.future);
         final current = firstSessionResponse.tweets.first as TweetEntity;
         final pending = sut.like(current);
-        await untilCalled(() => repository.like(option: any(named: 'option')));
+        await untilCalled(() => repository.like(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
         configuration.token = 'new-session';
         response.complete(right(current.copyWith(totalLikes: 1)));
 
         expect((await pending).isLeft(), isTrue);
+      });
+      test('report does not reach HTTP under a different account', () async {
+        final configuration = _SessionConfiguration();
+        configuration.onTokenRead = (read) {
+          if (read == 1) configuration.token = 'new-session';
+        };
+        var sent = 0;
+        final sut = FeedUseCases(
+          repository: TweetRepository(
+            apiProvider: ApiProvider(
+              serverConfiguration: configuration,
+              apiClient: MockClient((_) async {
+                sent++;
+                return http.Response('{"valid":true}', 200);
+              }),
+            ),
+          ),
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+
+        expect((await sut.report(tweet, 'private report')).isLeft(), isTrue);
+        expect(sent, 0);
       });
 
       test('disposed feed ignores a pending fetch instead of writing a stream',
@@ -226,17 +380,23 @@ void main() {
           configuration: configuration,
         );
         final response = Completer<Either<Failure, TweetSessionEntity>>();
-        when(() => repository.fetch(option: any(named: 'option')))
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
             .thenAnswer((_) => response.future);
 
         final pending = sut.fetchNewestTweet();
-        await untilCalled(() => repository.fetch(option: any(named: 'option')));
+        await untilCalled(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
         sut.dispose();
         response.complete(right(firstSessionResponse));
 
         expect((await pending).isLeft(), isTrue);
         expect((await sut.fetchNewestTweet()).isLeft(), isTrue);
-        verify(() => repository.fetch(option: any(named: 'option'))).called(1);
+        verify(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken: 'old-session')).called(1);
       });
 
       test(

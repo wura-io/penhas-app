@@ -34,6 +34,8 @@ void main() {
       when(() => mockHive.deleteBoxFromDisk('escape_manual_tasks'))
           .thenAnswer((_) async {});
       localStorage = LocalStorageMock();
+      when(() => localStorage.delete('br.com.penhas.userProfile'))
+          .thenAnswer((_) async {});
       when(() => localStorage.get(cleanupPendingKey))
           .thenAnswer((_) async => null);
       when(() => localStorage.put(cleanupPendingKey, 'pending'))
@@ -120,8 +122,29 @@ void main() {
 
       expect(
           await restarted.authorizationStatus, AuthorizationStatus.anonymous);
+      expect(await restarted.apiToken, isEmpty);
       await expectLater(
           restarted.saveApiToken(token: 'another-account'), throwsStateError);
+    });
+
+    test('unreadable cleanup marker never exposes a saved token', () async {
+      final storage = _FailMarkerReadStorage()
+        ..data[apiTokenKey] = 'previous-session';
+      final configuration = AppConfiguration(storage: storage, hive: mockHive);
+
+      expect(await configuration.apiToken, isEmpty);
+      expect(await configuration.authorizationStatus,
+          AuthorizationStatus.anonymous);
+    });
+
+    test('second marker read failure cannot authenticate an old token',
+        () async {
+      final storage = _SecondMarkerReadFailureStorage()
+        ..data[apiTokenKey] = 'previous-session';
+      final configuration = AppConfiguration(storage: storage, hive: mockHive);
+
+      expect(await configuration.authorizationStatus,
+          AuthorizationStatus.anonymous);
     });
 
     test('new login retries failed cleanup before publishing another token',
@@ -134,7 +157,9 @@ void main() {
             .setMockMethodCallHandler(
                 const MethodChannel('penhas/evidence'), null);
       });
-      final storage = _MemoryStorage()..data[apiTokenKey] = 'previous-session';
+      final storage = _MemoryStorage()
+        ..data[apiTokenKey] = 'previous-session'
+        ..data['br.com.penhas.userProfile'] = '{"email":"previous@test.local"}';
       var attempts = 0;
       when(() => mockHive.deleteFromDisk()).thenAnswer((_) async {
         if (++attempts == 1) throw StateError('temporarily unavailable');
@@ -159,6 +184,7 @@ void main() {
       expect(attempts, 2);
       expect(storage.data[cleanupPendingKey], isNull);
       expect(storage.data[apiTokenKey], 'another-account');
+      expect(storage.data['br.com.penhas.userProfile'], isNull);
     });
 
     test('retrying a failed token deletion keeps an earlier cleanup marker',
@@ -677,6 +703,28 @@ class _RejectTokenDeleteStorage extends _MemoryStorage {
       throw StateError('token removal denied');
     }
     await super.delete(key);
+  }
+}
+
+class _FailMarkerReadStorage extends _MemoryStorage {
+  @override
+  Future<String?> get(String key) {
+    if (key == 'br.com.penhas.logoutCleanupPending') {
+      throw StateError('secure storage unavailable');
+    }
+    return super.get(key);
+  }
+}
+
+class _SecondMarkerReadFailureStorage extends _MemoryStorage {
+  var markerReads = 0;
+
+  @override
+  Future<String?> get(String key) {
+    if (key == 'br.com.penhas.logoutCleanupPending' && ++markerReads == 2) {
+      throw StateError('secure storage became unavailable');
+    }
+    return super.get(key);
   }
 }
 

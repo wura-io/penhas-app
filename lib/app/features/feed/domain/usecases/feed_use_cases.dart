@@ -54,6 +54,8 @@ class FeedUseCases {
   final int _maxRowsPerRequest;
   String? _nextPage;
   int _sessionGeneration = 0;
+  String? _cacheCredential;
+  bool _cacheCredentialKnown = false;
   bool _disposed = false;
 
   List<TweetTiles> _tweetCacheFetch = [];
@@ -68,6 +70,8 @@ class FeedUseCases {
     if (_disposed) return;
     ++_sessionGeneration;
     _nextPage = null;
+    _cacheCredential = null;
+    _cacheCredentialKnown = false;
     _tweetCacheFetch = [];
     _tweetReplyMap.clear();
     _updateStream();
@@ -94,12 +98,23 @@ class FeedUseCases {
     }
   }
 
+  bool _claimCredential(String? credential) {
+    if (_cacheCredentialKnown && credential != _cacheCredential) {
+      _invalidateSession();
+      return false;
+    }
+    _cacheCredential = credential;
+    _cacheCredentialKnown = true;
+    return true;
+  }
+
   Future<bool> _sameSession(int generation, String? credential) async {
     if (_disposed || generation != _sessionGeneration) return false;
     if (_configuration == null) return true;
     final (readable, current) = await _readCredential();
     if (_disposed || generation != _sessionGeneration) return false;
-    if (!readable || credential != current) {
+    if (!readable) return false;
+    if (credential != current) {
       _invalidateSession();
       return false;
     }
@@ -129,11 +144,16 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final request = _newestRequestOption();
-    final result = await _repository.fetch(option: request);
+    final result = await (_configuration == null
+        ? _repository.fetch(option: request)
+        : _repository.fetch(option: request, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -146,11 +166,16 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final request = _oldestRequestOption();
-    final result = await _repository.fetch(option: request);
+    final result = await (_configuration == null
+        ? _repository.fetch(option: request)
+        : _repository.fetch(option: request, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -160,6 +185,7 @@ class FeedUseCases {
 
   Future<Either<Failure, FeedCache>> reloadTweetFeed() async {
     if (_disposed) return left(ServerSideSessionFailed());
+    ++_sessionGeneration;
     _nextPage = null;
     _tweetListStreamCtrl.add(FeedCache(tweets: _tweetCacheFetch = []));
     return fetchNewestTweet();
@@ -170,11 +196,16 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final option = _buildTweetDetailRequest(tweetId);
-    final result = await _repository.fetch(option: option);
+    final result = await (_configuration == null
+        ? _repository.fetch(option: option)
+        : _repository.fetch(option: option, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -192,11 +223,16 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final option = TweetCreateRequestOption(message: content);
-    final result = await _repository.create(option: option);
+    final result = await (_configuration == null
+        ? _repository.create(option: option)
+        : _repository.create(option: option, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -213,7 +249,10 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final previousTweetCacheFetch = _tweetCacheFetch.toList();
@@ -225,7 +264,9 @@ class FeedUseCases {
     _updateStream();
 
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: '');
-    final result = await _repository.delete(option: option);
+    final result = await (_configuration == null
+        ? _repository.delete(option: option)
+        : _repository.delete(option: option, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -268,10 +309,15 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
-    final result = await _repository.like(option: option);
+    final result = await (_configuration == null
+        ? _repository.like(option: option)
+        : _repository.like(option: option, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -290,7 +336,10 @@ class FeedUseCases {
     final session = _sessionGeneration;
     final (readable, credential) =
         _configuration == null ? (true, null) : await _readCredential();
-    if (!readable || _disposed || session != _sessionGeneration) {
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
     final option = TweetEngageRequestOption(
@@ -298,7 +347,9 @@ class FeedUseCases {
       message: comment,
     );
 
-    final result = await _repository.reply(option: option);
+    final result = await (_configuration == null
+        ? _repository.reply(option: option)
+        : _repository.reply(option: option, expectedToken: credential ?? ''));
 
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
@@ -321,7 +372,9 @@ class FeedUseCases {
       return left(ServerSideSessionFailed());
     }
     final option = TweetEngageRequestOption(tweetId: tweet.id, message: reason);
-    final result = await _repository.report(option: option);
+    final result = await (_configuration == null
+        ? _repository.report(option: option)
+        : _repository.report(option: option, expectedToken: credential ?? ''));
     if (!await _sameSession(session, credential)) {
       return left(ServerSideSessionFailed());
     }

@@ -27,6 +27,26 @@ void main() {
   }
 
   group(TweetRepository, () {
+    test('every feed endpoint refuses an operation for another account',
+        () async {
+      final engage = TweetEngageRequestOption(tweetId: 'tweet-a', message: 'x');
+      final results = [
+        await repository.fetch(
+            option: const TweetRequestOption(), expectedToken: 'old-session'),
+        await repository.current(option: engage, expectedToken: 'old-session'),
+        await repository.create(
+            option: TweetCreateRequestOption(message: 'x'),
+            expectedToken: 'old-session'),
+        await repository.like(option: engage, expectedToken: 'old-session'),
+        await repository.reply(option: engage, expectedToken: 'old-session'),
+        await repository.delete(option: engage, expectedToken: 'old-session'),
+        await repository.report(option: engage, expectedToken: 'old-session'),
+      ];
+
+      expect(results.every((result) => result.isLeft()), isTrue);
+      verifyNever(() => ApiProviderMock.httpClient.send(any()));
+    });
+
     test(
       'create a tweet and return TweetModel when the session is valid',
       () async {

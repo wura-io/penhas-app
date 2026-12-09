@@ -59,6 +59,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   final _cleanupPendingKey = 'br.com.penhas.logoutCleanupPending';
   final _appModes = 'br.com.penhas.appConfigurationModes';
   final _offlineHash = 'br.com.penhas.offlineHash';
+  final _userProfileKey = 'br.com.penhas.userProfile';
 
   final ILocalStorage _storage;
   final HiveInterface _hive;
@@ -79,8 +80,17 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
   }
 
   @override
-  Future<String> get apiToken =>
-      _storage.get(_tokenKey).then((data) => data ?? '');
+  Future<String> get apiToken async {
+    try {
+      if (await _storage.get(_cleanupPendingKey) != null) return '';
+      final token = await _storage.get(_tokenKey) ?? '';
+      if (await _storage.get(_cleanupPendingKey) != null) return '';
+      return token;
+    } catch (error, stack) {
+      logError(error, stack);
+      return '';
+    }
+  }
 
   @override
   Future<String> get offlineHash =>
@@ -99,6 +109,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
       }
     } catch (e, stack) {
       logError(e, stack);
+      return AuthorizationStatus.anonymous;
     }
     return value.isEmpty
         ? AuthorizationStatus.anonymous
@@ -198,6 +209,7 @@ class AppConfiguration extends ChangeNotifier implements IAppConfiguration {
     try {
       await Future.wait([
         Future<void>.sync(() => _storage.delete(_offlineHash)),
+        Future<void>.sync(() => _storage.delete(_userProfileKey)),
         Future<void>.sync(() async {
           await _hive.deleteFromDisk();
           // Closed persistent boxes are not included in deleteFromDisk().

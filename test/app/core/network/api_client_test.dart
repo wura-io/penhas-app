@@ -41,6 +41,22 @@ void main() {
   });
 
   group(ApiProvider, () {
+    test('a changed credential blocks a pinned write before HTTP send',
+        () async {
+      when(() => serverConfiguration.apiToken)
+          .thenAnswer((_) async => 'new-account');
+      final sut = ApiProvider(
+        serverConfiguration: serverConfiguration,
+        apiClient: apiClient,
+      );
+
+      await expectLater(
+        sut.post(path: '/timeline/a/report', expectedToken: 'previous-account'),
+        throwsA(isA<ApiProviderSessionError>()),
+      );
+      verifyNever(() => apiClient.send(any()));
+    });
+
     test('must configure uri and header correct', () async {
       // arrange
       const String path = 'some_path';
