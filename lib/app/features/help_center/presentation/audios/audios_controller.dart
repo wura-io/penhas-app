@@ -44,6 +44,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   bool _playbackBusy = false;
   bool _loadingReplacement = false;
   int _playbackRequest = 0;
+  int _loadVersion = 0;
   int _sourceVersion = 0;
   final _pendingAccess = <String>{};
   final _requestedAccess = <String>{};
@@ -98,13 +99,14 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   @action
   Future<void> loadPage() async {
     errorMessage = '';
+    final version = ++_loadVersion;
     _fetchProgress = ObservableFuture(_audiosRepository.fetch());
 
     final Either<Failure, AudioModel> response = await _fetchProgress!;
-
-    response.fold(
-      (failure) => handleLoadPageError(failure),
-      (session) => handleLoadSession(session),
+    if (version != _loadVersion) return;
+    await response.fold(
+      (failure) => handleLoadPageError(failure, version),
+      (session) => handleLoadSession(session, version),
     );
   }
 
@@ -151,8 +153,9 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 }
 
 extension _AudiosControllerBasePrivate on _AudiosControllerBase {
-  Future<void> handleLoadSession(AudioModel session) async {
+  Future<void> handleLoadSession(AudioModel session, int version) async {
     final pending = await _audioSyncManager.pendingUploads();
+    if (version != _loadVersion) return;
     for (final audio in session.audioList) {
       if (audio.isRequested || audio.canPlay) {
         _requestedAccess.remove(audio.id);
@@ -167,9 +170,10 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     );
   }
 
-  Future<void> handleLoadPageError(Failure failure) async {
+  Future<void> handleLoadPageError(Failure failure, int version) async {
     final message = mapFailureMessage(failure);
     final pending = await _audioSyncManager.pendingUploads();
+    if (version != _loadVersion) return;
     if (pending.isNotEmpty) {
       currentState =
           AudiosState.loaded(pending.map(buildPendingTile).toList(), message);

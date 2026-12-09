@@ -89,6 +89,31 @@ void main() {
     });
 
     group('loadPage', () {
+      test('late older fetch cannot undo a newer server confirmation',
+          () async {
+        final first = (jsonData['rows'] as List).first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>;
+        meta['download_granted'] = 0;
+        meta['requested_by_user'] = 0;
+        final oldResponse = AudioModel.fromJson(jsonData);
+        meta['requested_by_user'] = 1;
+        final confirmedResponse = AudioModel.fromJson(jsonData);
+        final oldFetch = Completer<Either<Failure, AudioModel>>();
+        final newFetch = Completer<Either<Failure, AudioModel>>();
+        var calls = 0;
+        when(() => audiosRepository.fetch()).thenAnswer(
+            (_) => ++calls == 1 ? oldFetch.future : newFetch.future);
+
+        final loadingOld = sut.loadPage();
+        final loadingNew = sut.loadPage();
+        newFetch.complete(right(confirmedResponse));
+        await loadingNew;
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+        oldFetch.complete(right(oldResponse));
+        await loadingOld;
+        expect(loadedTiles(sut.currentState).first.audio.isRequested, isTrue);
+      });
+
       test('audit-only sessions are labeled and cannot be played', () async {
         when(() => audioSyncManager.pendingUploads()).thenAnswer((_) async => [
               {
