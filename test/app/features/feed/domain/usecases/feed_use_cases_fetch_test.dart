@@ -26,7 +26,11 @@ class MockTweetRepository extends Mock implements ITweetRepository {}
 class MockTweetFilterPreference extends Mock implements TweetFilterPreference {}
 
 class _SessionConfiguration extends ChangeNotifier
-    implements IApiServerConfigure {
+    implements IApiServerConfigure, ISessionRevision {
+  @override
+  int sessionRevision = 0;
+  @override
+  bool sessionTransitionPending = false;
   String token = 'old-session';
   bool failNextTokenRead = false;
   void Function(int)? onTokenRead;
@@ -311,6 +315,34 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(timeline, hasLength(count));
         expect(timeline.last.tweets, firstSessionResponse.tweets);
+      });
+      test('transitioning credential does not claim an anonymous feed',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+            repository: repository,
+            filterPreference: filterPreference,
+            configuration: configuration);
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+
+        expect((await sut.fetchNewestTweet()).isRight(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        final count = timeline.length;
+        configuration.sessionTransitionPending = true;
+        configuration.token = '';
+
+        expect((await sut.fetchOldestTweet()).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline, hasLength(count));
+        expect(timeline.last.tweets, firstSessionResponse.tweets);
+        verifyNever(() =>
+            repository.fetch(option: any(named: 'option'), expectedToken: ''));
       });
       test(
           'production configuration distinguishes unreadable token from logout',

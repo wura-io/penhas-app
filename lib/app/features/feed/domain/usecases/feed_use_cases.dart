@@ -9,6 +9,7 @@ import 'package:rxdart/rxdart.dart';
 import '../../../../core/entities/valid_fiel.dart';
 import '../../../../core/error/failures.dart';
 import '../../../../core/extension/list.dart';
+import '../../../../core/managers/app_configuration.dart' show ISessionRevision;
 import '../../../../core/network/api_server_configure.dart';
 import '../entities/tweet_engage_request_option.dart';
 import '../entities/tweet_entity.dart';
@@ -96,12 +97,18 @@ class FeedUseCases {
   Future<(bool, String?)> _readCredential() async {
     try {
       final configuration = _configuration!;
-      return (
-        true,
-        await (configuration is IStrictApiTokenReader
-            ? (configuration as IStrictApiTokenReader).verifiedApiToken
-            : configuration.apiToken)
-      );
+      if (configuration is ISessionRevision &&
+          (configuration as ISessionRevision).sessionTransitionPending) {
+        return (false, null);
+      }
+      final credential = await (configuration is IStrictApiTokenReader
+          ? (configuration as IStrictApiTokenReader).verifiedApiToken
+          : configuration.apiToken);
+      if (configuration is ISessionRevision &&
+          (configuration as ISessionRevision).sessionTransitionPending) {
+        return (false, null);
+      }
+      return (true, credential);
     } catch (_) {
       return (false, null);
     }
