@@ -162,5 +162,26 @@ void main() {
             'Solicite por chat');
       });
     }
+
+    test('string success one confirms a request', () async {
+      when(() => apiProvider.post(
+                path: any(named: 'path'),
+                headers: any(named: 'headers'),
+                parameters: any(named: 'parameters'),
+              ))
+          .thenAnswer(
+              (_) async => '{"success":"1","message":"Solicitação enviada"}');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect(await sut.requestAccess(audio),
+          right(const ValidField(message: 'Solicitação enviada')));
+    });
   });
 }

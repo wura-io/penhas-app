@@ -71,6 +71,7 @@ class AudioSyncManager implements IAudioSyncManager {
   // once. Keep scans in one FIFO chain.
   Future<void> _syncTail = Future<void>.value();
   final Set<String> _pendingTaskIds = <String>{};
+  final _cacheInFlight = <String, Future<Either<Failure, File>>>{};
 
   /// Installs the downloader listener before [FileDownloader.start].
   ///
@@ -380,7 +381,19 @@ class AudioSyncManager implements IAudioSyncManager {
   }
 
   @override
-  Future<Either<Failure, File>> cache(AudioEntity audio) async {
+  Future<Either<Failure, File>> cache(AudioEntity audio) {
+    final id = audio.id;
+    if (id == null || id.trim().isEmpty) return _cacheAudio(audio);
+    return _cacheInFlight.putIfAbsent(id, () {
+      late final Future<Either<Failure, File>> pending;
+      pending = _cacheAudio(audio).whenComplete(() {
+        if (identical(_cacheInFlight[id], pending)) _cacheInFlight.remove(id);
+      });
+      return pending;
+    });
+  }
+
+  Future<Either<Failure, File>> _cacheAudio(AudioEntity audio) async {
     final File file = await cacheFile(audio);
     const int emptyFileSize = 100;
 

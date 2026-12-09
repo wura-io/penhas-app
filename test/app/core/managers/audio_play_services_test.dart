@@ -546,6 +546,24 @@ void main() {
     expect(finished, 1);
   });
 
+  test('completed player reports finish even if play future resolves later',
+      () async {
+    var finished = 0;
+    final pausing = Completer<void>();
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+    await player.start(audio, onFinished: () => finished++);
+    final paused = player.pause();
+    await untilCalled(() => nativePlayer.pause());
+    when(() => nativePlayer.processingState)
+        .thenReturn(ProcessingState.completed);
+    pausing.complete();
+    await paused;
+    expect(finished, 1);
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
   test('pausing A cancels a replacement still waiting for B cache', () async {
     final other = AudioEntity(
         id: 'other',

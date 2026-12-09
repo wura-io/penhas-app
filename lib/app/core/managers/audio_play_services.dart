@@ -217,7 +217,7 @@ class AudioPlayServices implements IAudioPlayServices {
       try {
         await _player.pause();
         pausedError = _errorDuringPause;
-        completedDuringPause = _finishedWhilePausing &&
+        completedDuringPause =
             _player.processingState == ProcessingState.completed;
       } catch (_) {
         if (!_disposed && _generation == previousGeneration + 1) {

@@ -59,15 +59,14 @@ class AudiosRepository implements IAudiosRepository {
       final data = jsonDecode(body) as Map<String, dynamic>;
       final message = data['message'] ?? data['text'];
       final success = data['success'];
-      if (success != null && success != 1 && success != true) {
+      final confirmed = success == 1 || success == true || success == '1';
+      if (success != null && !confirmed) {
         return left(ServerSideFormFieldValidationFailure(
             message: message is String && message.trim().isNotEmpty
                 ? message
                 : null));
       }
-      if ((message is! String || message.trim().isEmpty) &&
-          success != 1 &&
-          success != true) {
+      if ((message is! String || message.trim().isEmpty) && !confirmed) {
         throw const FormatException('Audio access was not confirmed');
       }
       return right(ValidField.fromJson(data));

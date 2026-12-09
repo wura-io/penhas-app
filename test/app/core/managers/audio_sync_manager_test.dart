@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
@@ -218,6 +219,45 @@ void main() {
       // assert
       expect(result.isRight(), isTrue);
       verify(() => repository.download(any(), any())).called(1);
+    });
+
+    test('concurrent requests for the same recording share one download',
+        () async {
+      final pending = Completer<Either<Failure, ValidField>>();
+      when(() => repository.download(any(), any()))
+          .thenAnswer((_) => pending.future);
+      final recording = audio('shared-download');
+
+      final first = sut.cache(recording);
+      await untilCalled(() => repository.download(any(), any()));
+      final second = sut.cache(recording);
+      await Future<void>.delayed(Duration.zero);
+      verify(() => repository.download(any(), any())).called(1);
+      pending.complete(right(const ValidField()));
+
+      expect((await first).isRight(), isTrue);
+      expect((await second).isRight(), isTrue);
+    });
+
+    test('switching B to C and back to B reuses each in-flight download',
+        () async {
+      final pendingB = Completer<Either<Failure, ValidField>>();
+      final pendingC = Completer<Either<Failure, ValidField>>();
+      when(() => repository.download(any(), any())).thenAnswer((invocation) {
+        final selected = invocation.positionalArguments.first as AudioEntity;
+        return selected.id == 'B' ? pendingB.future : pendingC.future;
+      });
+      final loadingB = sut.cache(audio('B'));
+      final loadingC = sut.cache(audio('C'));
+      final returningB = sut.cache(audio('B'));
+      await Future<void>.delayed(Duration.zero);
+      verify(() => repository.download(any(), any())).called(2);
+
+      pendingB.complete(right(const ValidField()));
+      pendingC.complete(right(const ValidField()));
+      expect((await loadingB).isRight(), isTrue);
+      expect((await loadingC).isRight(), isTrue);
+      expect((await returningB).isRight(), isTrue);
     });
 
     test('propagates a download failure as Left', () async {
