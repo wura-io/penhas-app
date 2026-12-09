@@ -24,14 +24,27 @@ class StealthSecurityAction {
   bool _recordingStarted = false;
   Future<void>? _pendingStart;
   Future<void>? _pendingStop;
+  int _startVersion = 0;
+  int _stopVersion = 0;
 
   Stream<bool> get isRunning => _streamController!.stream;
 
   Future<void> start() {
     _streamController ??= StreamController.broadcast();
-    return _pendingStart ??= _beginRecording().whenComplete(() {
-      _pendingStart = null;
+    final pending = _pendingStart;
+    if (pending != null) return pending;
+    ++_startVersion;
+    final stopping = _pendingStop;
+    late final Future<void> started;
+    started = (() async {
+      if (stopping != null) await stopping;
+      if (!_recordingStarted) await _beginRecording();
+    })()
+        .whenComplete(() {
+      if (identical(_pendingStart, started)) _pendingStart = null;
     });
+    _pendingStart = started;
+    return started;
   }
 
   Future<void> _beginRecording() async {
@@ -44,22 +57,29 @@ class StealthSecurityAction {
     });
   }
 
-  Future<void> stop() => _pendingStop ??=
-      _finishRecording().whenComplete(() => _pendingStop = null);
+  Future<void> stop() {
+    final pending = _pendingStop;
+    if (pending != null && _stopVersion == _startVersion) return pending;
+    final starting = _pendingStart;
+    late final Future<void> stopped;
+    stopped = _finishRecording(starting).whenComplete(() {
+      if (identical(_pendingStop, stopped)) _pendingStop = null;
+    });
+    _pendingStop = stopped;
+    _stopVersion = _startVersion;
+    return stopped;
+  }
 
-  Future<void> _finishRecording() async {
+  Future<void> _finishRecording(Future<void>? starting) async {
     try {
-      await _pendingStart;
+      await starting;
     } catch (_) {
-      return;
+      if (!_recordingStarted) return;
     }
     if (!_recordingStarted) return;
-    try {
-      await _audioServices.stop();
-    } finally {
-      _recordingStarted = false;
-      _streamController?.add(false);
-    }
+    await _audioServices.stop();
+    _recordingStarted = false;
+    _streamController?.add(false);
   }
 
   Future<void> dispose() async {

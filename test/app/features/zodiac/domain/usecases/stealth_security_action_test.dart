@@ -171,6 +171,69 @@ void main() {
       verify(() => audioServices.dispose()).called(1);
     });
 
+    test('a second start waits until the previous recording has stopped',
+        () async {
+      _configureMock();
+      final stoppingNative = Completer<void>();
+      when(() => audioServices.stop()).thenAnswer((_) => stoppingNative.future);
+      await stealthSecurityAction.start();
+
+      final stopping = stealthSecurityAction.stop();
+      await untilCalled(() => audioServices.stop());
+      final restarting = stealthSecurityAction.start();
+      await Future<void>.delayed(Duration.zero);
+      verify(() => audioServices.start()).called(1);
+      stoppingNative.complete();
+      await stopping;
+      await restarting;
+      verify(() => audioServices.start()).called(1);
+    });
+
+    test('a stop queued after a restart also stops the replacement recording',
+        () async {
+      _configureMock();
+      final firstStop = Completer<void>();
+      var stops = 0;
+      when(() => audioServices.stop()).thenAnswer(
+          (_) => ++stops == 1 ? firstStop.future : Future<void>.value());
+      await stealthSecurityAction.start();
+
+      final stoppingOld = stealthSecurityAction.stop();
+      await untilCalled(() => audioServices.stop());
+      final startingNew = stealthSecurityAction.start();
+      final stoppingNew = stealthSecurityAction.stop();
+      firstStop.complete();
+      await stoppingOld;
+      await startingNew;
+      await stoppingNew;
+
+      expect(stops, 2);
+    });
+
+    test('failed native stop keeps running state until a retry is confirmed',
+        () async {
+      _configureMock();
+      final states = <bool>[];
+      final subscription = stealthSecurityAction.isRunning.listen(states.add);
+      addTearDown(subscription.cancel);
+      var stops = 0;
+      when(() => audioServices.stop()).thenAnswer((_) {
+        if (++stops == 1) return Future.error(StateError('native stop failed'));
+        return Future<void>.value();
+      });
+      await stealthSecurityAction.start();
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, isTrue);
+
+      await expectLater(stealthSecurityAction.stop(), throwsStateError);
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, isTrue);
+      await stealthSecurityAction.stop();
+      await Future<void>.delayed(Duration.zero);
+      expect(states.last, isFalse);
+      expect(stops, 2);
+    });
+
     test('dispose waits for a pending start before releasing the service',
         () async {
       _configureMock();
