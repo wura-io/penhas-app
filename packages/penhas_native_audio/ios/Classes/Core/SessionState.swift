@@ -129,7 +129,7 @@ extension EvidenceStore {
     func updateSession(_ id: String, owner: String, state: String, capturedFrames: Int,
                        eventType: String? = nil, source: String = "user", reason: String = "unknown") throws {
         var value = try session(id, owner: owner)
-        let transition = try transitionURL(id)
+        let transition = try transitionURL(value.id)
         guard !FileManager.default.fileExists(atPath: transition.path) else { throw StoreError.invalid }
         let audioEndAt = ["interruption_begin", "pause", "recovery"].contains(eventType ?? "") ? value.updatedAt : nil
         value.state = state
@@ -144,7 +144,7 @@ extension EvidenceStore {
                 monotonicNs: value.checkpointMonotonicNs!, capturedFrames: capturedFrames,
                 audioEndAt: audioEndAt)]
             if let signedJournal {
-                var fields = manifestFields(session: id, type: eventType, declaredAt: value.updatedAt,
+                var fields = manifestFields(session: value.id, type: eventType, declaredAt: value.updatedAt,
                                             source: source, reason: reason)
                 fields["captured_frames"] = capturedFrames
                 fields["monotonic_ns"] = value.checkpointMonotonicNs!
@@ -155,7 +155,7 @@ extension EvidenceStore {
                     .write(to: transition, options: .atomic)
                 let marker = try FileHandle(forWritingTo: transition)
                 try marker.synchronize(); try marker.close()
-                do { try signedJournal(owner, id).commit(fields) }
+                do { try signedJournal(owner, value.id).commit(fields) }
                 catch {
                     // Preserve a failed checkpoint without recursively requesting a signature.
                     value.state = "failed"
