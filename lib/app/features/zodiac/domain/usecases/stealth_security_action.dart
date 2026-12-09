@@ -41,6 +41,10 @@ class StealthSecurityAction {
     late final Future<void> started;
     started = (() async {
       if (stopping != null) await stopping;
+      if (_nativeStartAttempted && !_recordingStarted) {
+        await _audioServices.stop();
+        _nativeStartAttempted = false;
+      }
       if (!_recordingStarted) await _beginRecording();
     })()
         .whenComplete(() {
@@ -135,6 +139,12 @@ class StealthSecurityAction {
 
   Future<void> _startAudioRecord() async {
     _nativeStateSubscription ??= _audioServices.onProgress.listen((activity) {
+      if (activity.status == 'failed') {
+        _recordingStarted = false;
+        _nativeStartAttempted = false;
+      } else if (activity.status == 'stopped') {
+        _recordingStarted = false;
+      }
       if ([
         'stopped',
         'error',

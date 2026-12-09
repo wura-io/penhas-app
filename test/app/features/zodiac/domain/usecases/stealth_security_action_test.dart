@@ -264,6 +264,47 @@ void main() {
       expect(stops, 2);
     });
 
+    test('native failed state releases a stopped microphone for a fresh start',
+        () async {
+      _configureMock();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
+      when(() => audioServices.stop())
+          .thenThrow(StateError('no saved recording'));
+      await stealthSecurityAction.start();
+
+      await expectLater(stealthSecurityAction.stop(), throwsStateError);
+      nativeEvents.add(AudioActivity('00:00:01', 0, status: 'failed'));
+      await Future<void>.delayed(Duration.zero);
+      await stealthSecurityAction.start();
+
+      verify(() => audioServices.start()).called(2);
+    });
+
+    test('automatic native stop is confirmed before another start', () async {
+      _configureMock();
+      final nativeEvents = StreamController<AudioActivity>.broadcast();
+      addTearDown(nativeEvents.close);
+      final confirmation = Completer<void>();
+      when(() => audioServices.onProgress)
+          .thenAnswer((_) => nativeEvents.stream);
+      when(() => audioServices.stop()).thenAnswer((_) => confirmation.future);
+      await stealthSecurityAction.start();
+
+      nativeEvents.add(AudioActivity('00:10:00', 0, status: 'stopped'));
+      await Future<void>.delayed(Duration.zero);
+      final restarting = stealthSecurityAction.start();
+      await untilCalled(() => audioServices.stop())
+          .timeout(const Duration(milliseconds: 200));
+      verify(() => audioServices.start()).called(1);
+      confirmation.complete();
+      await restarting;
+
+      verify(() => audioServices.start()).called(1);
+    });
+
     test('pending starts share an alert and pending stops share a native stop',
         () async {
       _configureMock();
