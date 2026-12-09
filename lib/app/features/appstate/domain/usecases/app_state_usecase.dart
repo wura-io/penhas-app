@@ -30,6 +30,7 @@ class AppStateUseCase {
   final AnalyticsWrapper _analytics;
 
   Future<Either<Failure, AppStateEntity>> check() async {
+    if (_sessionTransitionPending) return left(ServerSideSessionFailed());
     final revision = _sessionRevision;
     final currentState = await _appStateRepository.check();
     return currentState.fold(
@@ -41,6 +42,7 @@ class AppStateUseCase {
   Future<Either<Failure, AppStateEntity>> update(
     UpdateUserProfileEntity update,
   ) async {
+    if (_sessionTransitionPending) return left(ServerSideSessionFailed());
     final revision = _sessionRevision;
     final currentState = await _appStateRepository.update(update);
 
@@ -55,6 +57,12 @@ class AppStateUseCase {
     return configuration is AppConfiguration
         ? configuration.sessionRevision
         : null;
+  }
+
+  bool get _sessionTransitionPending {
+    final configuration = _appConfiguration;
+    return configuration is AppConfiguration &&
+        configuration.sessionTransitionPending;
   }
 
   Future<Either<Failure, AppStateEntity>> _processAppState(

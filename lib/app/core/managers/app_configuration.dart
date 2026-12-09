@@ -43,6 +43,7 @@ abstract class IAppConfiguration {
 
 abstract interface class ISessionRevision {
   int get sessionRevision;
+  bool get sessionTransitionPending;
 }
 
 class AppConfiguration extends ChangeNotifier
@@ -75,6 +76,9 @@ class AppConfiguration extends ChangeNotifier
   int _sessionRevision = 0;
   @override
   int get sessionRevision => _sessionRevision;
+  int _pendingSessionTransitions = 0;
+  @override
+  bool get sessionTransitionPending => _pendingSessionTransitions > 0;
   int? _logoutRequestVersion;
   Future<void> _sessionTail = Future<void>.value();
   Object? _cleanupFailure;
@@ -87,8 +91,19 @@ class AppConfiguration extends ChangeNotifier
     return operation;
   }
 
+  void Function() _beginSessionTransition() {
+    ++_pendingSessionTransitions;
+    var released = false;
+    return () {
+      if (released) return;
+      released = true;
+      --_pendingSessionTransitions;
+    };
+  }
+
   Future<bool> runIfSessionCurrent(
       int revision, Future<void> Function() action) async {
+    if (sessionTransitionPending) return false;
     var applied = false;
     await _serializeSession(() async {
       if (revision != _sessionRevision ||
@@ -114,9 +129,17 @@ class AppConfiguration extends ChangeNotifier
 
   Future<String> readApiTokenStrict() async {
     final revision = _sessionRevision;
-    if (await _storage.get(_cleanupPendingKey) != null) return '';
+    if (sessionTransitionPending ||
+        await _storage.get(_cleanupPendingKey) != null ||
+        sessionTransitionPending) {
+      return '';
+    }
     final token = await _readTokenStrict();
-    if (await _storage.get(_cleanupPendingKey) != null) return '';
+    if (sessionTransitionPending ||
+        await _storage.get(_cleanupPendingKey) != null ||
+        sessionTransitionPending) {
+      return '';
+    }
     if (_sessionRevision != revision) return '';
     return token;
   }
@@ -155,10 +178,18 @@ class AppConfiguration extends ChangeNotifier
   Future<void> saveApiToken({required String? token}) {
     ++_sessionRevision;
     _tokenRequestVersion++;
-    return _serializeSession(() => _saveApiToken(token));
+    final release = _beginSessionTransition();
+    return _serializeSession(() async {
+      try {
+        await _saveApiToken(token, onPublished: release);
+      } finally {
+        release();
+      }
+    });
   }
 
-  Future<void> _saveApiToken(String? token) async {
+  Future<void> _saveApiToken(String? token,
+      {required void Function() onPublished}) async {
     if (_cleanupFailure != null ||
         await _storage.get(_cleanupPendingKey) != null) {
       await _performLogout();
@@ -175,6 +206,7 @@ class AppConfiguration extends ChangeNotifier
     }
     await _storage.put(_tokenKey, token);
     notifyListeners();
+    onPublished();
     if (token != null && token.isNotEmpty) {
       // Prepare while login has connectivity, rather than when capture starts.
       // Inactive/restricted accounts can still log in; capture reports missing
@@ -202,7 +234,14 @@ class AppConfiguration extends ChangeNotifier
       return inFlight;
     }
     ++_sessionRevision;
-    final operation = _serializeSession(_performLogout);
+    final release = _beginSessionTransition();
+    final operation = _serializeSession(() async {
+      try {
+        await _performLogout();
+      } finally {
+        release();
+      }
+    });
     _logoutInFlight = operation;
     _logoutRequestVersion = _tokenRequestVersion;
     return operation.whenComplete(() {

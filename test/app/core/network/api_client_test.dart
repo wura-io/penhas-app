@@ -24,6 +24,7 @@ class _RevisionConfiguration implements IApiServerConfigure, ISessionRevision {
   final agentReleased = Completer<String>();
   @override
   int sessionRevision = 0;
+  bool sessionTransitionPending = false;
   @override
   Uri get baseUri => Uri.parse('https://api.example.com');
   @override
@@ -73,6 +74,60 @@ void main() {
       configuration.agentReleased.complete('test');
 
       await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('download cannot write old account bytes after a session change',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final response = Completer<http.Response>();
+      when(() => apiClient.get(any(), headers: any(named: 'headers')))
+          .thenAnswer((_) => response.future);
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending =
+          sut.download(path: '/me/audios/recording', file: mockFile);
+      await configuration.agentStarted.future;
+      configuration.agentReleased.complete('test');
+      await untilCalled(
+          () => apiClient.get(any(), headers: any(named: 'headers')));
+      configuration.sessionRevision++;
+      response.complete(http.Response('previous account audio', 200));
+
+      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+      verifyNever(() => mockFile.writeAsBytesSync(any()));
+    });
+
+    test('GET cannot deliver an old account body after the session changes',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final response = Completer<http.StreamedResponse>();
+      when(() => apiClient.send(any())).thenAnswer((_) => response.future);
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/chats-messages');
+      await configuration.agentStarted.future;
+      configuration.agentReleased.complete('test');
+      await untilCalled(() => apiClient.send(any()));
+      configuration.sessionRevision++;
+      response.complete(http.StreamedResponse(
+          http.ByteStream.fromBytes(utf8.encode('old account messages')), 200));
+
+      await expectLater(pending, throwsA(isA<ApiProviderSessionError>()));
+    });
+
+    test('an in-flight account transition never sends the preceding token',
+        () async {
+      final configuration = _RevisionConfiguration()
+        ..sessionTransitionPending = true;
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+      configuration.agentReleased.complete('test');
+
+      await expectLater(sut.get(path: '/me/chats-messages'),
+          throwsA(isA<ApiProviderSessionError>()));
       verifyNever(() => apiClient.send(any()));
     });
 

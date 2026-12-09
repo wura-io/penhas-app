@@ -54,6 +54,13 @@ class ApiServerConfigure
   }
 
   @override
+  bool get sessionTransitionPending {
+    final app = _appConfiguration;
+    return app is ISessionRevision &&
+        (app as ISessionRevision).sessionTransitionPending;
+  }
+
+  @override
   void addListener(VoidCallback listener) {
     final app = _appConfiguration;
     if (app is Listenable) (app as Listenable).addListener(listener);

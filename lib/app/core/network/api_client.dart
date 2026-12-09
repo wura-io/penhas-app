@@ -106,7 +106,7 @@ class ApiProvider implements IApiProvider {
         ..headers.addAll(header),
     );
 
-    return await _parseResponse(response);
+    return await _parseForRevision(response, revision);
   }
 
   @override
@@ -117,6 +117,7 @@ class ApiProvider implements IApiProvider {
     ApiContentType? contentType,
     String? expectedToken,
   }) async {
+    final revision = _sessionRevision;
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.get,
       path: path,
@@ -127,7 +128,7 @@ class ApiProvider implements IApiProvider {
       expectedToken: expectedToken,
     );
 
-    final response = await _parseResponse(streamedResponse);
+    final response = await _parseForRevision(streamedResponse, revision);
     return response.body;
   }
 
@@ -140,6 +141,7 @@ class ApiProvider implements IApiProvider {
     String? body,
     String? expectedToken,
   }) async {
+    final revision = _sessionRevision;
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.post,
       path: path,
@@ -150,7 +152,7 @@ class ApiProvider implements IApiProvider {
       expectedToken: expectedToken,
     );
 
-    final response = await _parseResponse(streamedResponse);
+    final response = await _parseForRevision(streamedResponse, revision);
     return response.body;
   }
 
@@ -162,6 +164,7 @@ class ApiProvider implements IApiProvider {
     ApiContentType? contentType,
     String? body,
   }) async {
+    final revision = _sessionRevision;
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.put,
       path: path,
@@ -171,7 +174,7 @@ class ApiProvider implements IApiProvider {
       contentType: contentType,
     );
 
-    final response = await _parseResponse(streamedResponse);
+    final response = await _parseForRevision(streamedResponse, revision);
     return response.body;
   }
 
@@ -181,6 +184,7 @@ class ApiProvider implements IApiProvider {
     Map<String, String?> parameters = const {},
     String? expectedToken,
   }) async {
+    final revision = _sessionRevision;
     final streamedResponse = await _execute(
       method: ApiHttpRequestMethod.delete,
       path: path,
@@ -191,7 +195,7 @@ class ApiProvider implements IApiProvider {
       expectedToken: expectedToken,
     );
 
-    final response = await _parseResponse(streamedResponse);
+    final response = await _parseForRevision(streamedResponse, revision);
     return response.body;
   }
 
@@ -216,7 +220,7 @@ class ApiProvider implements IApiProvider {
 
     _checkRevision(revision);
     final response = await _httpClient.upload(request);
-    final parsed = await _parseResponse(response);
+    final parsed = await _parseForRevision(response, revision);
 
     return parsed.body;
   }
@@ -238,7 +242,7 @@ class ApiProvider implements IApiProvider {
 
     _checkRevision(revision);
     final response = await _httpClient.get(uriRequest, headers: header);
-    final parsed = await _parseResponse(response);
+    final parsed = await _parseForRevision(response, revision);
     file.writeAsBytesSync(parsed.bodyBytes);
 
     return '{"message": "Ok"}';
@@ -246,6 +250,19 @@ class ApiProvider implements IApiProvider {
 }
 
 extension _ApiProvider on ApiProvider {
+  Future<Response> _parseForRevision(
+      BaseResponse response, int? revision) async {
+    _checkRevision(revision);
+    try {
+      final parsed = await _parseResponse(response);
+      _checkRevision(revision);
+      return parsed;
+    } catch (_) {
+      _checkRevision(revision);
+      rethrow;
+    }
+  }
+
   int? get _sessionRevision {
     final configuration = _serverConfiguration;
     return configuration is ISessionRevision
@@ -254,7 +271,11 @@ extension _ApiProvider on ApiProvider {
   }
 
   void _checkRevision(int? expected) {
-    if (expected != null && _sessionRevision != expected) {
+    if (expected != null &&
+        (_sessionRevision != expected ||
+            (_serverConfiguration is ISessionRevision &&
+                (_serverConfiguration as ISessionRevision)
+                    .sessionTransitionPending))) {
       throw ApiProviderSessionError();
     }
   }

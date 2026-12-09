@@ -492,6 +492,38 @@ void main() {
       verifyNever(() => localStorage.put(apiTokenKey, ''));
     });
 
+    test('a queued token transition hides the previous credential', () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(
+              const MethodChannel('penhas/evidence'), (_) async => null);
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      when(() => localStorage.get(apiTokenKey))
+          .thenAnswer((_) async => 'previous-account');
+      when(() => localStorage.delete(offlineHashKey)).thenAnswer((_) async {});
+      when(() => localStorage.put(apiTokenKey, '')).thenAnswer((_) async {});
+      final configuration = appConfiguration as AppConfiguration;
+      final entered = Completer<void>();
+      final release = Completer<void>();
+      final writing =
+          configuration.runIfSessionCurrent(configuration.sessionRevision, () {
+        entered.complete();
+        return release.future;
+      });
+      await entered.future;
+
+      final switching = configuration.saveApiToken(token: '');
+      expect(configuration.sessionTransitionPending, isTrue);
+      expect(await configuration.readApiTokenStrict(), isEmpty);
+      release.complete();
+      await writing;
+      await switching;
+      expect(configuration.sessionTransitionPending, isFalse);
+    });
+
     test('logout waits for a token write that started first', () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
           .setMockMethodCallHandler(

@@ -138,6 +138,54 @@ void main() {
       expect(storage.data['br.com.penhas.userProfile'], isNull);
     });
 
+    test('a check started during logout cannot persist after logout finishes',
+        () async {
+      final model = AppStateModel.fromJson(
+          await JsonUtil.getJson(from: 'profile/about_with_quiz_session.json'));
+      final secondResponse = Completer<Either<Failure, AppStateEntity>>();
+      var checks = 0;
+      when(() => appStateRepository.check()).thenAnswer((_) =>
+          ++checks == 1 ? Future.value(right(model)) : secondResponse.future);
+      final storage = _MemoryStorage();
+      final hive = _MockHive();
+      when(() => hive.deleteFromDisk()).thenAnswer((_) async {});
+      when(() => hive.deleteBoxFromDisk('escape_manual_tasks'))
+          .thenAnswer((_) async {});
+      final configuration = AppConfiguration(
+          storage: storage,
+          hive: hive,
+          flutterBackgroundService: _MockBackgroundService());
+      final previousPaths = PathProviderPlatform.instance;
+      PathProviderPlatform.instance = _TestPaths();
+      addTearDown(() => PathProviderPlatform.instance = previousPaths);
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      const channel = MethodChannel('penhas/evidence');
+      messenger.setMockMethodCallHandler(channel, (_) async => null);
+      addTearDown(() => messenger.setMockMethodCallHandler(channel, null));
+      final profile = _BlockingProfileStore(storage: storage);
+      final useCase = AppStateUseCase(
+          appStateRepository: appStateRepository,
+          userProfileStore: profile,
+          appConfiguration: configuration,
+          appModulesServices: appModulesServices,
+          analytics: analytics);
+      when(() => appModulesServices.save(model.modules))
+          .thenAnswer((_) async {});
+
+      final first = useCase.check();
+      await profile.started.future;
+      final logout = configuration.logout();
+      final duringLogout = useCase.check();
+      profile.release.complete();
+      await first;
+      await logout;
+      secondResponse.complete(right(model));
+
+      expect((await duringLogout).isLeft(), isTrue);
+      expect(storage.data['br.com.penhas.userProfile'], isNull);
+    });
+
     group('check()', () {
       test('return valid AppStateEntity for a valid session', () async {
         // arrange
