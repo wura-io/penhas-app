@@ -47,12 +47,16 @@ class AudioPlayWidget extends StatelessWidget {
                           ? 'Áudio indisponível'
                           : audioPlay.audio.canPlay
                               ? (isPlaying ? 'Pausar áudio' : 'Ouvir áudio')
-                              : 'Solicitar áudio',
+                              : audioPlay.audio.isRequested
+                                  ? 'Aguardando autorização'
+                                  : 'Solicitar áudio',
                       icon: _buildPlayIcone,
                       color: isPlaying
                           ? DesignSystemColors.ligthPurple
                           : DesignSystemColors.charcoalGrey2,
-                      onPressed: audioPlay.audio.id?.trim().isEmpty ?? true
+                      onPressed: (audioPlay.audio.id?.trim().isEmpty ?? true) ||
+                              (!audioPlay.audio.canPlay &&
+                                  audioPlay.audio.isRequested)
                           ? null
                           : () => audioPlay.onPlayAudio(audioPlay.audio),
                     ),

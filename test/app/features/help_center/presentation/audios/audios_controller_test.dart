@@ -683,6 +683,27 @@ void main() {
         verifyNever(() => audiosRepository.requestAccess(any()));
       });
 
+      test('granted audio without an event ID cannot start or request access',
+          () async {
+        await sut.loadPage();
+        final tile = loadedTiles(sut.currentState).first;
+        final grantedWithoutId = AudioEntity(
+          id: null,
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: true,
+          isRequested: false,
+          isRequestGranted: true,
+        );
+
+        tile.onPlayAudio(grantedWithoutId);
+        await Future<void>.delayed(Duration.zero);
+        verifyNever(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished')));
+        verifyNever(() => audiosRepository.requestAccess(any()));
+        expect(sut.playingAudioState, const AudioPlaying.none());
+      });
+
       test('an access request does not block pausing a playing recording',
           () async {
         await sut.loadPage();
@@ -735,6 +756,32 @@ void main() {
         verify(() => audiosRepository.requestAccess(locked)).called(1);
         access.complete(right(const ValidField(message: 'Solicitado')));
         await Future<void>.delayed(Duration.zero);
+      });
+
+      test('successful access request cannot be repeated from a stale tile',
+          () async {
+        final first = (jsonData['rows'] as List).first as Map<String, dynamic>;
+        final meta = first['meta'] as Map<String, dynamic>;
+        meta['download_granted'] = 0;
+        meta['requested_by_user'] = 0;
+        await sut.loadPage();
+        final tile = loadedTiles(sut.currentState).first;
+        final locked = tile.audio;
+        expect(locked.canPlay, isFalse);
+        expect(locked.isRequested, isFalse);
+        when(() => audiosRepository.requestAccess(locked)).thenAnswer(
+            (_) async => right(const ValidField(message: 'Solicitado')));
+
+        tile.onPlayAudio(locked);
+        await Future<void>.delayed(Duration.zero);
+        tile.onPlayAudio(locked);
+        await Future<void>.delayed(Duration.zero);
+
+        verify(() => audiosRepository.requestAccess(locked)).called(1);
+        final updated = loadedTiles(sut.currentState).first.audio;
+        expect(updated.isRequested, isTrue);
+        expect(loadedTiles(sut.currentState).first.description,
+            contains('Aguardando autorização'));
       });
     });
   });

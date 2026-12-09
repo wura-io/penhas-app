@@ -84,6 +84,29 @@ void main() {
       expect(taps, 0);
     });
 
+    testWidgets('requested recording cannot submit another access request',
+        (tester) async {
+      var taps = 0;
+      final requested = AudioEntity(
+          id: 'recording',
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: false,
+          isRequested: true,
+          isRequestGranted: false);
+      final tile = AudioPlayTileEntity(
+          audio: requested,
+          description: 'Aguardando autorização',
+          onPlayAudio: (_) => taps++,
+          onActionSheet: (_) {});
+
+      await pump(tester, tile);
+      expect(find.byTooltip('Aguardando autorização'), findsOneWidget);
+      expect(tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+          isNull);
+      expect(taps, 0);
+    });
+
     testWidgets('uploading tile shows spinner, progress bar and no controls',
         (tester) async {
       final tile = AudioPlayTileEntity(

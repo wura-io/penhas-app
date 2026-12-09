@@ -46,6 +46,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   int _playbackRequest = 0;
   int _sourceVersion = 0;
   final _pendingAccess = <String>{};
+  final _requestedAccess = <String>{};
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
 
@@ -178,13 +179,25 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     errorMessage = '';
     if (audio.id?.trim().isEmpty ?? true) return;
     if (!audio.canPlay && !audio.isRequested) {
-      if (!_pendingAccess.add(audio.id!)) return;
+      if (_requestedAccess.contains(audio.id) ||
+          !_pendingAccess.add(audio.id!)) {
+        return;
+      }
       try {
         final request = await _audiosRepository.requestAccess(audio);
         request.fold(
           (failure) => errorMessage = mapFailureMessage(failure),
-          (session) =>
-              actionSheetState = AudioTileAction.notice(session.message!),
+          (session) {
+            _requestedAccess.add(audio.id!);
+            currentState = currentState.maybeWhen(
+              loaded: (tiles, message) => AudiosState.loaded([
+                for (final tile in tiles)
+                  tile.audio.id == audio.id ? buildTile(tile.audio) : tile,
+              ], message),
+              orElse: () => currentState,
+            );
+            actionSheetState = AudioTileAction.notice(session.message!);
+          },
         );
       } finally {
         _pendingAccess.remove(audio.id);
@@ -317,6 +330,18 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   }
 
   AudioPlayTileEntity buildTile(AudioEntity audio) {
+    if (_requestedAccess.contains(audio.id) &&
+        !audio.canPlay &&
+        !audio.isRequested) {
+      audio = AudioEntity(
+        id: audio.id,
+        audioDuration: audio.audioDuration,
+        createdAt: audio.createdAt,
+        canPlay: audio.canPlay,
+        isRequested: true,
+        isRequestGranted: audio.isRequestGranted,
+      );
+    }
     String description = '';
     final bool requireRequestDownloadAudio =
         !audio.canPlay && !audio.isRequested && !audio.isRequestGranted;
