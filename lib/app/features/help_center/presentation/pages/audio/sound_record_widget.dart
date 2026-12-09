@@ -60,6 +60,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
       'paused' => 'Gravação interrompida. Pare e inicie uma nova gravação.',
       'stopped' => 'Salvo neste aparelho',
       'finalizing' => 'Confirmando salvamento',
+      'unconfirmed' => 'Salvamento não confirmado',
       'needs_user_action' => 'Gravação interrompida. Inicie uma nova gravação.',
       'interrupted' => 'Gravação interrompida',
       'resuming' => 'Preparando gravação',

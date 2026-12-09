@@ -47,7 +47,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       setState(() {
         _stopFailed = true;
         _audioActivity = AudioActivity(_audioActivity?.time ?? '', 0,
-            status: 'failed',
+            status: 'unconfirmed',
             recoveryWarnings:
                 _audioActivity?.recoveryWarnings ?? const <String>[]);
       });
@@ -74,9 +74,11 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
             ? _audioActivity?.recoveryWarnings ?? const <String>[]
             : event.recoveryWarnings;
         _audioActivity = AudioActivity(event.time, event.decibels,
-            status: _stopping && event.status == 'stopped'
-                ? 'finalizing'
-                : event.status,
+            status: _stopFailed
+                ? 'unconfirmed'
+                : _stopping && event.status == 'stopped'
+                    ? 'finalizing'
+                    : event.status,
             recoveryWarnings: warnings,
             gaps: event.gaps);
       });
