@@ -86,7 +86,7 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
         _audioActivity = AudioActivity(event.time, event.decibels,
             status: _stopFailed
                 ? 'unconfirmed'
-                : _stopping && event.status == 'stopped'
+                : event.status == 'stopped'
                     ? 'finalizing'
                     : event.status,
             recoveryWarnings: warnings,
