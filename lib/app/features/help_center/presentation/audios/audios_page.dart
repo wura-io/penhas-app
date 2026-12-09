@@ -140,6 +140,17 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
                     style: const TextStyle(fontSize: 16.0),
                   ),
                 ),
+                if (tiles.any((tile) => tile.audio.canPlay))
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 10, 16, 18),
+                    child: Align(
+                      alignment: Alignment.centerLeft,
+                      child: Text(
+                        'Toque no botão de play para ouvir uma gravação.',
+                        style: TextStyle(fontSize: 14, color: Colors.black87),
+                      ),
+                    ),
+                  ),
                 Expanded(
                   child: Scrollbar(
                     thumbVisibility: true,

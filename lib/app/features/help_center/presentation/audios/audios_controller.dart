@@ -194,19 +194,13 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     String description = '';
     final bool requireRequestDownloadAudio =
         !audio.canPlay && !audio.isRequested && !audio.isRequestGranted;
-    final bool requestGrantedAndCanPlay =
-        audio.canPlay && audio.isRequested && audio.isRequestGranted;
     final bool waitingAutorization =
         !audio.canPlay && audio.isRequested && !audio.isRequestGranted;
 
     if (requireRequestDownloadAudio) {
       description = 'Toque no ícone para solicitar o audio';
-    } else if (requestGrantedAndCanPlay) {
-      description = 'Audio liberado, toque no play para ouvir';
     } else if (waitingAutorization) {
       description = 'Aguardando autorização para realizar o download do audio';
-    } else if (audio.canPlay) {
-      description = 'Toque no botão de play para iniciar o audio';
     }
 
     return AudioPlayTileEntity(
