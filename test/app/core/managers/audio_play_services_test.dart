@@ -167,7 +167,7 @@ void main() {
       (failure) => expect(failure, isA<PlaybackSourceLostFailure>()),
       (_) => fail('B should not play'),
     );
-    verify(() => nativePlayer.stop()).called(2);
+    verify(() => nativePlayer.stop()).called(3);
   });
 
   test('failed pause delivers completion observed while pause was pending',
@@ -183,6 +183,180 @@ void main() {
 
     await expectLater(pause, throwsStateError);
     expect(finished, 1);
+  });
+
+  test('failed pause delivers play rejection observed during pause', () async {
+    final pausing = Completer<void>();
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    final pause = expectLater(player.pause(), throwsStateError);
+    completion.completeError(StateError('play rejected'));
+    await Future<void>.delayed(Duration.zero);
+    pausing.completeError(StateError('pause rejected'));
+
+    await pause;
+    expect(finished, 1);
+  });
+
+  test('failed stop delivers play rejection observed during replacement',
+      () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(other)).thenAnswer((_) async => right(cached));
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    final stopStarted = Completer<void>();
+    final stopping = Completer<void>();
+    when(() => nativePlayer.stop()).thenAnswer((_) {
+      stopStarted.complete();
+      return stopping.future;
+    });
+    final replacement = player.start(other);
+    await stopStarted.future;
+    completion.completeError(StateError('play rejected'));
+    await Future<void>.delayed(Duration.zero);
+    stopping.completeError(StateError('stop rejected'));
+    expect((await replacement).isLeft(), isTrue);
+    expect(finished, 1);
+  });
+
+  test('failed stop then failed pause leave A completion attached', () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(other)).thenAnswer((_) async => right(cached));
+    var finished = 0;
+    await player.start(audio, onFinished: () => finished++);
+    final stopping = Completer<void>();
+    final stopStarted = Completer<void>();
+    final pausing = Completer<void>();
+    when(() => nativePlayer.stop()).thenAnswer((_) {
+      stopStarted.complete();
+      return stopping.future;
+    });
+    when(() => nativePlayer.pause()).thenAnswer((_) => pausing.future);
+
+    final replacement = player.start(other);
+    await stopStarted.future;
+    final pause = player.pause();
+    stopping.completeError(StateError('stop did not change A'));
+    expect((await replacement).isLeft(), isTrue);
+    pausing.completeError(StateError('pause did not change A'));
+    await expectLater(pause, throwsStateError);
+    completion.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
+  test('obsolete B stop cannot clear the completion callback of C', () async {
+    final b = AudioEntity(
+        id: 'B',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    final c = AudioEntity(
+        id: 'C',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(b)).thenAnswer((_) async => right(cached));
+    when(() => sync.cache(c)).thenAnswer((_) async => right(cached));
+    await player.start(audio);
+    final stoppingB = Completer<void>();
+    final stopBStarted = Completer<void>();
+    final cInstalled = Completer<void>();
+    var stops = 0;
+    when(() => nativePlayer.stop()).thenAnswer((_) {
+      if (++stops == 1) {
+        stopBStarted.complete();
+        return stoppingB.future;
+      }
+      return Future<void>.value();
+    });
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((_) async {
+      if (!cInstalled.isCompleted) cInstalled.complete();
+      return const Duration(seconds: 1);
+    });
+    final cFinished = Completer<void>();
+    when(() => nativePlayer.play()).thenAnswer((_) => cFinished.future);
+    var finished = 0;
+    final replacingB = player.start(b);
+    await stopBStarted.future;
+    final replacingC = player.start(c, onFinished: () => finished++);
+    await Future.any([
+      cInstalled.future,
+      Future<void>.delayed(const Duration(milliseconds: 100)),
+    ]);
+    await Future<void>.delayed(Duration.zero);
+    stoppingB.complete();
+    expect((await replacingB).isLeft(), isTrue);
+    expect((await replacingC).isRight(), isTrue);
+    cFinished.complete();
+    await Future<void>.delayed(Duration.zero);
+    expect(finished, 1);
+  });
+
+  test('resume cannot play B while B replaces a paused A', () async {
+    final other = AudioEntity(
+        id: 'other',
+        audioDuration: '1s',
+        createdAt: DateTime(2026),
+        canPlay: true,
+        isRequested: false,
+        isRequestGranted: false);
+    when(() => sync.cache(other)).thenAnswer((_) async => right(cached));
+    when(() => nativePlayer.pause()).thenAnswer((_) async {
+      completion.complete();
+    });
+    await player.start(audio);
+    await player.pause();
+    final installing = Completer<Duration?>();
+    final installStarted = Completer<void>();
+    String? replacementPath;
+    when(() => nativePlayer.setFilePath(any())).thenAnswer((invocation) {
+      replacementPath = invocation.positionalArguments.first as String;
+      installStarted.complete();
+      return installing.future;
+    });
+    final cleanupStop = Completer<void>();
+    final cleanupStarted = Completer<void>();
+    var stops = 0;
+    when(() => nativePlayer.stop()).thenAnswer((_) {
+      if (++stops == 2) {
+        cleanupStarted.complete();
+        return cleanupStop.future;
+      }
+      return Future<void>.value();
+    });
+
+    final replacement = player.start(other);
+    await installStarted.future;
+    final resume =
+        expectLater(player.resume(), throwsA(isA<PlaybackSourceLostFailure>()));
+    installing.complete(const Duration(seconds: 1));
+    await cleanupStarted.future;
+    expect(await File(replacementPath!).exists(), isTrue);
+    cleanupStop.complete();
+    final result = await replacement;
+    result.fold((failure) => expect(failure, isA<PlaybackSourceLostFailure>()),
+        (_) => fail('B should have been canceled'));
+    await resume;
+    expect(await File(replacementPath!).exists(), isFalse);
+    verify(() => nativePlayer.play()).called(1);
   });
 
   test('pause keeps the source and only finishing resumed playback notifies',

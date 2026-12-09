@@ -31,14 +31,25 @@ class AudioPlayServices implements IAudioPlayServices {
   final IAudioSyncManager _audioSyncManager;
   final AudioPlayer _player;
   final _staging = <Directory>{};
+  Future<void> _nativeTail = Future<void>.value();
+  String? _installedAudioId;
   int _generation = 0;
   int _loadGeneration = 0;
   int? _pausingGeneration;
   bool _finishedWhilePausing = false;
+  void Function()? _errorDuringPause;
   int? _stoppingGeneration;
   bool _finishedWhileStopping = false;
+  void Function()? _errorDuringStop;
   bool _disposed = false;
   OnFinished? _onFinished;
+
+  Future<T> _withPlayer<T>(Future<T> Function() action) {
+    final result = _nativeTail.then((_) => action());
+    _nativeTail =
+        result.then<void>((_) {}, onError: (Object _, StackTrace __) {});
+    return result;
+  }
 
   @override
   Future<Either<Failure, AudioEntity>> start(AudioEntity audio,
@@ -53,34 +64,7 @@ class AudioPlayServices implements IAudioPlayServices {
         if (_disposed || loadGeneration != _loadGeneration) {
           return left(FileSystemFailure());
         }
-        final previousGeneration = _generation;
-        _stoppingGeneration = previousGeneration;
-        _finishedWhileStopping = false;
-        final generation = ++_generation;
-        try {
-          await _player.stop();
-        } catch (_) {
-          if (!_disposed && generation == _generation) {
-            _generation = previousGeneration;
-            if (_finishedWhileStopping) _onFinished?.call();
-          }
-          rethrow;
-        } finally {
-          if (_stoppingGeneration == previousGeneration) {
-            _stoppingGeneration = null;
-            _finishedWhileStopping = false;
-          }
-        }
-        sourceReleased = true;
-        _onFinished = null;
-        if (_disposed ||
-            generation != _generation ||
-            loadGeneration != _loadGeneration) {
-          return left(PlaybackSourceLostFailure());
-        }
-        await _clearStaging();
-        // iOS selects a decoder by suffix. Historical .aac/.cached files can
-        // contain MP4, so give only the disposable playback copy a true suffix.
+        // Prepare the disposable copy without interrupting the old source.
         final handle = await file.open();
         final List<int> header;
         try {
@@ -88,6 +72,8 @@ class AudioPlayServices implements IAudioPlayServices {
         } finally {
           await handle.close();
         }
+        // iOS selects a decoder by suffix. Historical .aac/.cached files can
+        // contain MP4, so give only the disposable playback copy a true suffix.
         final extension = header.length >= 8 &&
                 String.fromCharCodes(header.sublist(4, 8)) == 'ftyp'
             ? 'm4a'
@@ -97,36 +83,79 @@ class AudioPlayServices implements IAudioPlayServices {
                 ? 'wav'
                 : 'aac';
         directory = await file.parent.createTemp('playback-');
-        _staging.add(directory);
         final copy = await file.copy('${directory.path}/audio.$extension');
-        if (_disposed ||
-            generation != _generation ||
-            loadGeneration != _loadGeneration) {
-          return left(PlaybackSourceLostFailure());
-        }
-        await _player.setFilePath(copy.path);
-        if (_disposed ||
-            generation != _generation ||
-            loadGeneration != _loadGeneration) {
-          return left(PlaybackSourceLostFailure());
-        }
-        _onFinished = onFinished;
-        _play(generation);
-        directory = null; // Retained until the player releases the source.
-        if (_disposed ||
-            generation != _generation ||
-            loadGeneration != _loadGeneration) {
-          return left(PlaybackSourceLostFailure());
-        }
-        return right(audio);
+        return await _withPlayer<Either<Failure, AudioEntity>>(() async {
+          if (_disposed || loadGeneration != _loadGeneration) {
+            return left(FileSystemFailure());
+          }
+          final previousGeneration = _generation;
+          _stoppingGeneration = previousGeneration;
+          _finishedWhileStopping = false;
+          _errorDuringStop = null;
+          final generation = ++_generation;
+          try {
+            await _player.stop();
+          } catch (_) {
+            if (!_disposed && generation == _generation) {
+              _generation = previousGeneration;
+              if (_finishedWhileStopping) {
+                _onFinished?.call();
+              } else {
+                _errorDuringStop?.call();
+              }
+            }
+            rethrow;
+          } finally {
+            if (_stoppingGeneration == previousGeneration) {
+              _stoppingGeneration = null;
+              _finishedWhileStopping = false;
+              _errorDuringStop = null;
+            }
+          }
+          sourceReleased = true;
+          _onFinished = null;
+          _installedAudioId = null;
+          await _clearStaging();
+          if (_disposed || loadGeneration != _loadGeneration) {
+            return left(PlaybackSourceLostFailure());
+          }
+          var installing = false;
+          try {
+            installing = true;
+            await _player.setFilePath(copy.path);
+            _installedAudioId = audio.id;
+            if (_disposed || loadGeneration != _loadGeneration) {
+              throw PlaybackSourceLostFailure();
+            }
+            _staging.add(directory!);
+            _onFinished = onFinished;
+            _play(generation);
+            directory = null; // The player owns this copy until it stops.
+            return right(audio);
+          } catch (_) {
+            if (installing) {
+              try {
+                await _player.stop();
+                _installedAudioId = null;
+              } catch (error, stack) {
+                logError(error, stack);
+                // The decoder may still hold this path; retain it until dispose.
+                _staging.add(directory!);
+                directory = null;
+              }
+            }
+            rethrow;
+          }
+        });
       } catch (error, stack) {
         logError(error, stack);
         return left(
             sourceReleased ? PlaybackSourceLostFailure() : FileSystemFailure());
       } finally {
-        if (directory != null) {
-          _staging.remove(directory);
-          if (await directory.exists()) await directory.delete(recursive: true);
+        final staged = directory;
+        if (staged != null) {
+          _staging.remove(staged);
+          if (await staged.exists()) await staged.delete(recursive: true);
         }
       }
     });
@@ -136,31 +165,53 @@ class AudioPlayServices implements IAudioPlayServices {
   Future<void> pause() async {
     if (_disposed) return;
     ++_loadGeneration;
-    final previousGeneration = _generation;
-    _pausingGeneration = previousGeneration;
-    _finishedWhilePausing = false;
-    ++_generation;
-    try {
-      await _player.pause();
-    } catch (_) {
-      if (!_disposed && _generation == previousGeneration + 1) {
-        _generation = previousGeneration;
-        if (_finishedWhilePausing) _onFinished?.call();
+    final expectedSource = _installedAudioId;
+    await _withPlayer<void>(() async {
+      if (_disposed ||
+          expectedSource == null ||
+          _installedAudioId != expectedSource) {
+        throw PlaybackSourceLostFailure();
       }
-      rethrow;
-    } finally {
-      if (_pausingGeneration == previousGeneration) {
-        _pausingGeneration = null;
-        _finishedWhilePausing = false;
+      final previousGeneration = _generation;
+      _pausingGeneration = previousGeneration;
+      _finishedWhilePausing = false;
+      _errorDuringPause = null;
+      ++_generation;
+      try {
+        await _player.pause();
+      } catch (_) {
+        if (!_disposed && _generation == previousGeneration + 1) {
+          _generation = previousGeneration;
+          if (_finishedWhilePausing) {
+            _onFinished?.call();
+          } else {
+            _errorDuringPause?.call();
+          }
+        }
+        rethrow;
+      } finally {
+        if (_pausingGeneration == previousGeneration) {
+          _pausingGeneration = null;
+          _finishedWhilePausing = false;
+          _errorDuringPause = null;
+        }
       }
-    }
+    });
   }
 
   @override
   Future<void> resume({OnPlaybackError? onError}) async {
     if (_disposed) return;
     ++_loadGeneration;
-    _play(++_generation, onError: onError);
+    final expectedSource = _installedAudioId;
+    await _withPlayer<void>(() async {
+      if (_disposed ||
+          expectedSource == null ||
+          _installedAudioId != expectedSource) {
+        throw PlaybackSourceLostFailure();
+      }
+      _play(++_generation, onError: onError);
+    });
   }
 
   void _play(int generation, {OnPlaybackError? onError}) {
@@ -175,12 +226,21 @@ class AudioPlayServices implements IAudioPlayServices {
       }
     }).catchError((Object error, StackTrace stack) {
       logError(error, stack);
-      if (!_disposed && generation == _generation) {
+      if (_disposed) return;
+      void deliverError() {
         if (onError != null) {
           onError(error);
         } else {
           _onFinished?.call();
         }
+      }
+
+      if (generation == _generation) {
+        deliverError();
+      } else if (generation == _pausingGeneration) {
+        _errorDuringPause = deliverError;
+      } else if (generation == _stoppingGeneration) {
+        _errorDuringStop = deliverError;
       }
     }));
   }
@@ -196,8 +256,10 @@ class AudioPlayServices implements IAudioPlayServices {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    ++_loadGeneration;
     ++_generation;
     _onFinished = null;
+    await _nativeTail;
     await _player.dispose();
     await _clearStaging();
   }

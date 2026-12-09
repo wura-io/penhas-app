@@ -399,6 +399,79 @@ void main() {
             () => audioPlayServices.resume(onError: any(named: 'onError')));
       });
 
+      test('late pause cannot restore A after replacement releases its source',
+          () async {
+        await sut.loadPage();
+        final playable =
+            loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+        final other = AudioEntity(
+            id: 'other',
+            audioDuration: '1s',
+            createdAt: DateTime(2026),
+            canPlay: true,
+            isRequested: false,
+            isRequestGranted: false);
+        final replacing = Completer<Either<Failure, AudioEntity>>();
+        final pausing = Completer<void>();
+        when(() => audioPlayServices.start(any(),
+            onFinished: any(named: 'onFinished'))).thenAnswer((invocation) {
+          final audio = invocation.positionalArguments.first as AudioEntity;
+          return audio.id == other.id
+              ? replacing.future
+              : Future.value(right(audio));
+        });
+        when(() => audioPlayServices.pause()).thenAnswer((_) => pausing.future);
+        when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+            .thenAnswer((_) async {});
+
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(other);
+        playable.onPlayAudio(playable.audio);
+        replacing.complete(left(PlaybackSourceLostFailure()));
+        await Future<void>.delayed(Duration.zero);
+        pausing.complete();
+        await Future<void>.delayed(Duration.zero);
+        playable.onPlayAudio(playable.audio);
+        await Future<void>.delayed(Duration.zero);
+
+        verify(() => audioPlayServices.start(playable.audio,
+            onFinished: any(named: 'onFinished'))).called(2);
+        verifyNever(
+            () => audioPlayServices.resume(onError: any(named: 'onError')));
+      });
+
+      for (final operation in ['pause', 'resume']) {
+        test('$operation losing the source forces a new start on next tap',
+            () async {
+          await sut.loadPage();
+          final playable =
+              loadedTiles(sut.currentState).firstWhere((t) => t.audio.canPlay);
+          when(() => audioPlayServices.start(any(),
+                  onFinished: any(named: 'onFinished')))
+              .thenAnswer((_) async => right(playable.audio));
+          when(() => audioPlayServices.pause()).thenAnswer((_) async {
+            if (operation == 'pause') throw PlaybackSourceLostFailure();
+          });
+          when(() => audioPlayServices.resume(onError: any(named: 'onError')))
+              .thenAnswer((_) async => throw PlaybackSourceLostFailure());
+
+          playable.onPlayAudio(playable.audio);
+          await Future<void>.delayed(Duration.zero);
+          if (operation == 'resume') {
+            playable.onPlayAudio(playable.audio);
+            await Future<void>.delayed(Duration.zero);
+          }
+          playable.onPlayAudio(playable.audio);
+          await Future<void>.delayed(Duration.zero);
+          expect(sut.playingAudioState, const AudioPlaying.none());
+          playable.onPlayAudio(playable.audio);
+          await Future<void>.delayed(Duration.zero);
+          verify(() => audioPlayServices.start(playable.audio,
+              onFinished: any(named: 'onFinished'))).called(2);
+        });
+      }
+
       test('a late pause cannot overwrite a newer source', () async {
         await sut.loadPage();
         final playable =
@@ -637,6 +710,29 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(sut.playingAudioState, const AudioPlaying.none());
         verify(() => audioPlayServices.pause()).called(1);
+        access.complete(right(const ValidField(message: 'Solicitado')));
+        await Future<void>.delayed(Duration.zero);
+      });
+
+      test('two taps on a locked recording send only one access request',
+          () async {
+        await sut.loadPage();
+        final tile = loadedTiles(sut.currentState).first;
+        final locked = AudioEntity(
+            id: 'locked',
+            audioDuration: '1s',
+            createdAt: DateTime(2026),
+            canPlay: false,
+            isRequested: false,
+            isRequestGranted: false);
+        final access = Completer<Either<Failure, ValidField>>();
+        when(() => audiosRepository.requestAccess(locked))
+            .thenAnswer((_) => access.future);
+
+        tile.onPlayAudio(locked);
+        tile.onPlayAudio(locked);
+        await Future<void>.delayed(Duration.zero);
+        verify(() => audiosRepository.requestAccess(locked)).called(1);
         access.complete(right(const ValidField(message: 'Solicitado')));
         await Future<void>.delayed(Duration.zero);
       });

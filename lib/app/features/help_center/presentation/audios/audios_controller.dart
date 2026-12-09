@@ -45,6 +45,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   bool _loadingReplacement = false;
   int _playbackRequest = 0;
   int _sourceVersion = 0;
+  final _pendingAccess = <String>{};
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
 
@@ -177,12 +178,17 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     errorMessage = '';
     if (audio.id?.trim().isEmpty ?? true) return;
     if (!audio.canPlay && !audio.isRequested) {
-      final request = await _audiosRepository.requestAccess(audio);
-      request.fold(
-        (failure) => errorMessage = mapFailureMessage(failure),
-        (session) =>
-            actionSheetState = AudioTileAction.notice(session.message!),
-      );
+      if (!_pendingAccess.add(audio.id!)) return;
+      try {
+        final request = await _audiosRepository.requestAccess(audio);
+        request.fold(
+          (failure) => errorMessage = mapFailureMessage(failure),
+          (session) =>
+              actionSheetState = AudioTileAction.notice(session.message!),
+        );
+      } finally {
+        _pendingAccess.remove(audio.id);
+      }
       return;
     }
     if (!audio.canPlay) return;
@@ -215,29 +221,48 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
       if (playingAudioState.maybeWhen(
           playing: (current) => audio.id != null && current.id == audio.id,
           orElse: () => false)) {
+        final sourceVersion = _sourceVersion;
         try {
           await _audioPlayer.pause();
+          if (sourceVersion != _sourceVersion) return;
           _pausedAudio = audio;
           playingAudioState = const AudioPlaying.none();
-        } catch (_) {
+        } catch (error) {
+          if (sourceVersion != _sourceVersion) return;
+          if (error is PlaybackSourceLostFailure) {
+            _pausedAudio = null;
+            _playbackFinished = true;
+            ++_sourceVersion;
+            playingAudioState = const AudioPlaying.none();
+          }
           errorMessage = 'Não foi possível pausar o áudio.';
         }
         return;
       }
       if (audio.id != null && _pausedAudio?.id == audio.id) {
+        final sourceVersion = _sourceVersion;
         try {
           var rejected = false;
           await _audioPlayer.resume(onError: (_) {
+            if (sourceVersion != _sourceVersion) return;
             rejected = true;
             _pausedAudio = audio;
             playingAudioState = const AudioPlaying.none();
             errorMessage = 'Não foi possível retomar o áudio.';
           });
+          if (sourceVersion != _sourceVersion) return;
           if (!_playbackFinished && !rejected) {
             _pausedAudio = null;
             playingAudioState = AudioPlaying.playing(audio);
           }
-        } catch (_) {
+        } catch (error) {
+          if (sourceVersion != _sourceVersion) return;
+          if (error is PlaybackSourceLostFailure) {
+            ++_sourceVersion;
+            _pausedAudio = null;
+            _playbackFinished = true;
+            playingAudioState = const AudioPlaying.none();
+          }
           errorMessage = 'Não foi possível retomar o áudio.';
         }
         return;
