@@ -11,6 +11,23 @@ void main() {
   setUp(() {});
 
   group('TweetSessionModel', () {
+    test('reads signed SD media and retains it after a like update', () async {
+      final json = await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+      final post =
+          (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+      const imageUrl =
+          'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed';
+      post['media'] = [
+        {'sd': imageUrl, 'hd': 'https://api.penhas.com.br/hd'},
+        {'hd': 'https://api.penhas.com.br/another'},
+        {'sd': ''},
+      ];
+      final tweet = TweetModel.fromJson(post);
+
+      expect(tweet.mediaUrls, [imageUrl]);
+      expect(tweet.copyWith(totalLikes: 1).mediaUrls, [imageUrl]);
+    });
+
     test('tweets should be a subclass of TweetSessionEntity', () async {
       // arrange
       tweetSessionMondel = const TweetSessionModel(
