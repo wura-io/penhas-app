@@ -121,6 +121,25 @@ class RecordingStopResultTest {
         assertEquals(0, NativeRuntime.stopReplies.size)
     }
 
+    @Test fun automaticLimitCleanupFailureCannotBeConfirmedLater() {
+        var failCleanup = false
+        val (store, capture) = capture {
+            if (failCleanup && it == "transition_cleanup") error("transition cleanup failed")
+        }
+        val session = capture.snapshot().id
+        capture.append(byteArrayOf(1, 0))
+        failCleanup = true
+
+        assertThrows(IllegalStateException::class.java) {
+            capture.append(ByteArray(8000 * 2 * 30))
+        }
+        assertEquals("stopped", store.session(session, "owner").state)
+        assertEquals("native_observation", store.session(session, "owner").events.last().source)
+        assertThrows(IllegalStateException::class.java) {
+            store.inactiveSession(session, "owner")
+        }
+    }
+
     @Test fun onlyPersistedStoppedStateSucceeds() {
         assertNull(terminalStopError(mapOf("state" to "stopped", "session" to "current")))
         assertEquals("Recording finalization not confirmed",
