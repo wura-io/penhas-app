@@ -13,6 +13,7 @@ import 'native_audio_record_services.dart';
 
 import '../../features/appstate/domain/entities/app_state_entity.dart';
 import '../../shared/logger/log.dart';
+import '../analytics/analytics_wrapper.dart';
 import '../data/authorization_status.dart';
 import '../storage/i_local_storage.dart';
 import '../network/api_server_configure.dart';
@@ -55,10 +56,12 @@ class AppConfiguration extends ChangeNotifier
     HiveInterface? hive,
     FlutterBackgroundService? flutterBackgroundService,
     http.Client? nativeAudioClient,
+    AnalyticsWrapper? analytics,
   })  : penhasServer = Uri.parse(apiBaseUrl),
         _storage = storage,
         _hive = hive ?? Hive,
         _nativeAudioClient = nativeAudioClient,
+        _analytics = analytics,
         _flutterBackgroundService =
             flutterBackgroundService ?? FlutterBackgroundService();
 
@@ -73,6 +76,7 @@ class AppConfiguration extends ChangeNotifier
   final HiveInterface _hive;
   final FlutterBackgroundService _flutterBackgroundService;
   final http.Client? _nativeAudioClient;
+  final AnalyticsWrapper? _analytics;
   Future<void>? _logoutInFlight;
   int _tokenRequestVersion = 0;
   int _sessionRevision = 0;
@@ -209,7 +213,7 @@ class AppConfiguration extends ChangeNotifier
         if (revision != _sessionRevision) {
           throw StateError('Sign-in session was superseded');
         }
-        await _saveApiToken(token, onPublished: release);
+        await _saveApiToken(token, revision: revision, onPublished: release);
       } finally {
         release();
       }
@@ -248,7 +252,7 @@ class AppConfiguration extends ChangeNotifier
   }
 
   Future<void> _saveApiToken(String? token,
-      {required void Function() onPublished}) async {
+      {required int revision, required void Function() onPublished}) async {
     if (_cleanupFailure != null ||
         await _storage.get(_cleanupPendingKey) != null) {
       await _performLogout();
@@ -261,6 +265,7 @@ class AppConfiguration extends ChangeNotifier
     }
     if (token != await _readTokenStrict()) {
       await PenhasNativeAudio().suspend();
+      await _analytics?.clearAccountProperties();
       await _storage.delete(_offlineHash);
       await _storage.delete(_userProfileKey);
       await _storage.delete(_appModes);
@@ -269,7 +274,13 @@ class AppConfiguration extends ChangeNotifier
     await _storage.put(_cleanupPendingKey, 'pending');
     await _storage.put(_tokenKey, token);
     try {
+      if (revision != _sessionRevision) {
+        throw StateError('Sign-in session was superseded');
+      }
       await _storage.delete(_cleanupPendingKey);
+      if (revision != _sessionRevision) {
+        throw StateError('Sign-in session was superseded');
+      }
     } catch (error, stack) {
       _cleanupFailure = error;
       _cleanupStack = stack;
@@ -352,6 +363,8 @@ class AppConfiguration extends ChangeNotifier
         Future<void>.sync(() => _storage.delete(_userProfileKey)),
         Future<void>.sync(() => _storage.delete(_appModes)),
         Future<void>.sync(() => _storage.delete(_appModules)),
+        if (_analytics != null)
+          Future<void>.sync(() => _analytics.clearAccountProperties()),
         Future<void>.sync(() async {
           await _hive.deleteFromDisk();
           // Closed persistent boxes are not included in deleteFromDisk().

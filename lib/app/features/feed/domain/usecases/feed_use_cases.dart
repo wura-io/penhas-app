@@ -34,6 +34,14 @@ class FeedCache extends Equatable {
   bool get stringify => true;
 }
 
+class ReportSession {
+  const ReportSession._(this._generation, this._revision, this._credential);
+
+  final int _generation;
+  final int? _revision;
+  final String? _credential;
+}
+
 class FeedUseCases {
   FeedUseCases({
     required ITweetRepository repository,
@@ -63,6 +71,12 @@ class FeedUseCases {
 
   List<TweetTiles> _tweetCacheFetch = [];
   final _TweetDetail _tweetReplyMap = {};
+  final _pendingDeleteRollbacks = <({
+    int session,
+    int? revision,
+    String? credential,
+    void Function() restore,
+  })>[];
 
   final StreamController<FeedCache> _tweetListStreamCtrl = BehaviorSubject();
 
@@ -78,6 +92,7 @@ class FeedUseCases {
     _cacheCredentialKnown = false;
     _tweetCacheFetch = [];
     _tweetReplyMap.clear();
+    _pendingDeleteRollbacks.clear();
     _updateStream();
     _tweetDetailsStreamCtrl.add(_tweetReplyMap);
   }
@@ -125,6 +140,19 @@ class FeedUseCases {
     }
     _cacheCredential = credential;
     _cacheCredentialKnown = true;
+    final revisionSource = _configuration;
+    final currentRevision = revisionSource is ISessionRevision
+        ? (revisionSource as ISessionRevision).sessionRevision
+        : null;
+    final pending = List.of(_pendingDeleteRollbacks);
+    _pendingDeleteRollbacks.clear();
+    for (final rollback in pending) {
+      if (rollback.session == _sessionGeneration &&
+          rollback.revision == currentRevision &&
+          rollback.credential == credential) {
+        rollback.restore();
+      }
+    }
     return true;
   }
 
@@ -295,6 +323,71 @@ class FeedUseCases {
       (key, value) => MapEntry(key, value.toList()),
     );
     final removedFromFeed = _feedGeneration;
+    final revisionSource = _configuration;
+    final revision = revisionSource is ISessionRevision
+        ? (revisionSource as ISessionRevision).sessionRevision
+        : null;
+
+    void restoreOptimisticRemoval() {
+      if (_feedGeneration != removedFromFeed) return;
+      final oldIndex = previousTweetCacheFetch
+          .indexWhere((item) => item is TweetEntity && item.id == tweet.id);
+      if (oldIndex >= 0 &&
+          !_tweetCacheFetch
+              .whereType<TweetEntity>()
+              .any((item) => item.id == tweet.id)) {
+        final followingIds = previousTweetCacheFetch
+            .skip(oldIndex + 1)
+            .whereType<TweetEntity>()
+            .map((item) => item.id)
+            .toSet();
+        final next = _tweetCacheFetch.indexWhere(
+            (item) => item is TweetEntity && followingIds.contains(item.id));
+        _tweetCacheFetch.insert(next < 0 ? _tweetCacheFetch.length : next,
+            previousTweetCacheFetch[oldIndex]);
+        _updateStream();
+      }
+      if (tweet.parentId == null) {
+        final previous = previousTweetReplyMap[tweet.id];
+        if (previous != null && !_tweetReplyMap.containsKey(tweet.id)) {
+          _tweetReplyMap[tweet.id] = previous;
+          _tweetDetailsStreamCtrl.add(_tweetReplyMap);
+        }
+      } else {
+        final previous = previousTweetCacheFetch
+            .whereType<TweetEntity>()
+            .firstWhereOrNull((item) => item.id == tweet.parentId);
+        final parent = _tweetCacheFetch
+            .whereType<TweetEntity>()
+            .firstWhereOrNull((item) => item.id == tweet.parentId);
+        final reply =
+            previous?.lastReply.firstWhereOrNull((item) => item.id == tweet.id);
+        if (parent != null &&
+            reply != null &&
+            !parent.lastReply.any((item) => item.id == tweet.id)) {
+          _updateInFeedCache(parent.copyWith(
+            totalReply: parent.totalReply + 1,
+            lastReply: [...parent.lastReply, reply],
+          ));
+        }
+        final replies = _tweetReplyMap[tweet.parentId];
+        final oldReplyIndex = previousTweetReplyMap[tweet.parentId]
+                ?.indexWhere((item) => item.id == tweet.id) ??
+            -1;
+        if (replies != null &&
+            oldReplyIndex >= 0 &&
+            !replies.any((item) => item.id == tweet.id)) {
+          final index =
+              oldReplyIndex > replies.length ? replies.length : oldReplyIndex;
+          replies.insert(index, tweet);
+          if (replies.first.id == tweet.parentId) {
+            replies[0] = replies.first
+                .copyWith(totalReply: replies.first.totalReply + 1);
+          }
+          _tweetDetailsStreamCtrl.add(_tweetReplyMap);
+        }
+      }
+    }
 
     _removeFromCache(tweet);
     _updateStream();
@@ -319,6 +412,18 @@ class FeedUseCases {
       if (readable && current != credential && session == _sessionGeneration) {
         _invalidateSession();
       }
+      if (!readable &&
+          session == _sessionGeneration &&
+          (revisionSource is! ISessionRevision ||
+              (revisionSource as ISessionRevision).sessionRevision ==
+                  revision)) {
+        _pendingDeleteRollbacks.add((
+          session: session,
+          revision: revision,
+          credential: credential,
+          restore: restoreOptimisticRemoval,
+        ));
+      }
       same = readable && current == credential;
     }
     if (!same || session != _sessionGeneration || _disposed) {
@@ -326,14 +431,7 @@ class FeedUseCases {
     }
     return result.fold(
       (failure) {
-        if (_feedGeneration == removedFromFeed) {
-          _tweetCacheFetch = previousTweetCacheFetch;
-          _tweetReplyMap
-            ..clear()
-            ..addAll(previousTweetReplyMap);
-          _updateStream();
-          _tweetDetailsStreamCtrl.add(_tweetReplyMap);
-        }
+        restoreOptimisticRemoval();
         return left(failure);
       },
       (_) {
@@ -422,8 +520,17 @@ class FeedUseCases {
   }
 
   Future<Either<Failure, ValidField>> report(TweetEntity tweet, String reason,
-      {int? expectedGeneration}) async {
+      {int? expectedGeneration, ReportSession? expectedSession}) async {
     if (_disposed) return left(ServerSideSessionFailed());
+    final tracked = _configuration;
+    final revisionSource =
+        tracked is ISessionRevision ? tracked as ISessionRevision : null;
+    final revision = revisionSource?.sessionRevision;
+    if (expectedSession != null &&
+        (expectedSession._generation != _sessionGeneration ||
+            expectedSession._revision != revision)) {
+      return left(ServerSideSessionFailed());
+    }
     if (expectedGeneration != null &&
         expectedGeneration != _sessionGeneration) {
       return left(ServerSideSessionFailed());
@@ -434,6 +541,11 @@ class FeedUseCases {
     if (!readable ||
         _disposed ||
         session != _sessionGeneration ||
+        (expectedSession != null &&
+            (expectedSession._credential != credential ||
+                (revisionSource != null &&
+                    revisionSource.sessionRevision !=
+                        expectedSession._revision))) ||
         !_claimCredential(credential)) {
       return left(ServerSideSessionFailed());
     }
@@ -447,6 +559,26 @@ class FeedUseCases {
       return left(ServerSideSessionFailed());
     }
     return result;
+  }
+
+  Future<ReportSession?> captureReportSession() async {
+    if (_disposed) return null;
+    final session = _sessionGeneration;
+    final tracked = _configuration;
+    final revisionSource =
+        tracked is ISessionRevision ? tracked as ISessionRevision : null;
+    final revision = revisionSource?.sessionRevision;
+    final (readable, credential) =
+        tracked == null ? (true, null) : await _readCredential();
+    if (!readable ||
+        _disposed ||
+        session != _sessionGeneration ||
+        (revisionSource != null &&
+            revision != revisionSource.sessionRevision) ||
+        (_cacheCredentialKnown && _cacheCredential != credential)) {
+      return null;
+    }
+    return ReportSession._(session, revision, credential);
   }
 
   String? _getTags() {
@@ -529,10 +661,18 @@ class FeedUseCases {
     TweetEntity mainTweet,
     TweetEntity repliedTweet,
   ) {
-    _tweetReplyMap[mainTweet.id]?.add(repliedTweet);
+    final parent = _findInTweetsCache(mainTweet.id);
+    if (parent == null ||
+        parent.lastReply.any((item) => item.id == repliedTweet.id)) {
+      return;
+    }
+    final replies = _tweetReplyMap[mainTweet.id];
+    if (replies != null && !replies.any((item) => item.id == repliedTweet.id)) {
+      replies.add(repliedTweet);
+    }
     _replaceInCache(
-      mainTweet.copyWith(
-        totalReply: mainTweet.totalReply + 1,
+      parent.copyWith(
+        totalReply: parent.totalReply + 1,
         lastReply: [repliedTweet],
       ),
     );

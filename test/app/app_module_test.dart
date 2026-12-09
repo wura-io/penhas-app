@@ -11,6 +11,7 @@ import 'package:mocktail/mocktail.dart';
 import 'package:modular_test/modular_test.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:penhas/app/app_module.dart';
+import 'package:penhas/app/core/analytics/analytics_wrapper.dart';
 import 'package:penhas/app/core/data/authorization_status.dart';
 import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/managers/background_task_manager.dart';
@@ -61,13 +62,21 @@ class _MemoryStorage implements ILocalStorage {
 
 class _Hive extends Mock implements HiveInterface {}
 
+class _Analytics extends Mock implements AnalyticsWrapper {}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  late _Analytics analytics;
+  setUp(() {
+    analytics = _Analytics();
+    when(() => analytics.clearAccountProperties()).thenAnswer((_) async {});
+  });
   group(AppModule, () {
     setUp(() {
       cleanGlobals();
       initModule(
         AppModule(),
+        replaceBinds: [Bind.lazySingleton<AnalyticsWrapper>((_) => analytics)],
       );
     });
 
@@ -127,8 +136,10 @@ void main() {
     final storage = _MemoryStorage();
     cleanGlobals();
     addTearDown(cleanGlobals);
-    initModule(AppModule(),
-        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    initModule(AppModule(), replaceBinds: [
+      Bind.lazySingleton<ILocalStorage>((_) => storage),
+      Bind.lazySingleton<AnalyticsWrapper>((_) => analytics),
+    ]);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('penhas/evidence'), (_) async => null);
@@ -159,8 +170,10 @@ void main() {
       ..failAfterTokenWrite = true;
     cleanGlobals();
     addTearDown(cleanGlobals);
-    initModule(AppModule(),
-        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    initModule(AppModule(), replaceBinds: [
+      Bind.lazySingleton<ILocalStorage>((_) => storage),
+      Bind.lazySingleton<AnalyticsWrapper>((_) => analytics),
+    ]);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('penhas/evidence'), (_) async => null);
@@ -199,8 +212,10 @@ void main() {
       ..failAfterTokenWrite = true;
     cleanGlobals();
     addTearDown(cleanGlobals);
-    initModule(AppModule(),
-        replaceBinds: [Bind.lazySingleton<ILocalStorage>((_) => storage)]);
+    initModule(AppModule(), replaceBinds: [
+      Bind.lazySingleton<ILocalStorage>((_) => storage),
+      Bind.lazySingleton<AnalyticsWrapper>((_) => analytics),
+    ]);
     TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
         .setMockMethodCallHandler(
             const MethodChannel('penhas/evidence'), (_) async => null);

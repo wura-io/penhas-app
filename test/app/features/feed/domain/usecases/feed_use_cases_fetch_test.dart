@@ -34,6 +34,7 @@ class _SessionConfiguration extends ChangeNotifier
   bool sessionTransitionPending = false;
   String token = 'old-session';
   bool failNextTokenRead = false;
+  int remainingTokenReadFailures = 0;
   Completer<String?>? blockedTokenRead;
   Completer<void>? tokenReadStarted;
   void Function(int)? onTokenRead;
@@ -52,8 +53,9 @@ class _SessionConfiguration extends ChangeNotifier
       tokenReadStarted?.complete();
       return pending.future;
     }
-    if (failNextTokenRead) {
+    if (failNextTokenRead || remainingTokenReadFailures > 0) {
       failNextTokenRead = false;
+      if (remainingTokenReadFailures > 0) --remainingTokenReadFailures;
       throw StateError('temporary storage error');
     }
     return current;
@@ -481,6 +483,53 @@ void main() {
         expect(timeline.last.tweets, contains(tweet));
       });
 
+      test('failed delete reconciles after two unreadable credentials recover',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+        final response = Completer<Either<Failure, ValidField>>();
+        final deleteStarted = Completer<void>();
+        when(() => repository.delete(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken'))).thenAnswer((_) {
+          deleteStarted.complete();
+          return response.future;
+        });
+        final deleting = sut.delete(tweet);
+        await deleteStarted.future.timeout(const Duration(seconds: 1));
+        configuration.remainingTokenReadFailures = 2;
+        response.complete(left(ServerFailure()));
+        expect((await deleting).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets, isNot(contains(tweet)));
+
+        when(() => repository.fetch(
+                option: any(named: 'option'),
+                expectedToken: any(named: 'expectedToken')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  nextPage: null,
+                  hasMore: false,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets: const [],
+                )));
+        await sut.fetchNewestTweet();
+        await Future<void>.delayed(Duration.zero);
+        expect(timeline.last.tweets, contains(tweet));
+      });
+
       test('failed delete cannot roll back a newer filtered reload', () async {
         final configuration = _SessionConfiguration();
         final sut = FeedUseCases(
@@ -518,6 +567,46 @@ void main() {
             unorderedEquals(secondSessionResponse.tweets));
       });
 
+      test('failed delete restores only its tweet after another page loads',
+          () async {
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: _SessionConfiguration(),
+        );
+        final timeline = <FeedCache>[];
+        final subscription = sut.tweetList().listen(timeline.add);
+        addTearDown(subscription.cancel);
+        var pages = 0;
+        when(() => repository.fetch(
+            option: any(named: 'option'),
+            expectedToken:
+                any(named: 'expectedToken'))).thenAnswer((_) async =>
+            right(++pages == 1 ? firstSessionResponse : secondSessionResponse));
+        await sut.fetchNewestTweet();
+        final deleted = Completer<Either<Failure, ValidField>>();
+        final deletingStarted = Completer<void>();
+        when(() => repository.delete(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken'))).thenAnswer((_) {
+          deletingStarted.complete();
+          return deleted.future;
+        });
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+        final deleting = sut.delete(tweet);
+        await deletingStarted.future.timeout(const Duration(seconds: 1));
+        await sut.fetchNewestTweet();
+        deleted.complete(left(ServerFailure()));
+        expect((await deleting).isLeft(), isTrue);
+        await Future<void>.delayed(Duration.zero);
+        expect(
+            timeline.last.tweets,
+            containsAll([
+              tweet,
+              ...secondSessionResponse.tweets,
+            ]));
+      });
+
       test('create succeeding after reload does not enter the new filter',
           () async {
         final configuration = _SessionConfiguration();
@@ -551,6 +640,29 @@ void main() {
         await Future<void>.delayed(Duration.zero);
         expect(timeline.last.tweets,
             unorderedEquals(secondSessionResponse.tweets));
+      });
+
+      test('a report opened before an unannounced token switch cannot send',
+          () async {
+        final configuration = _SessionConfiguration();
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+          configuration: configuration,
+        );
+        final reportSession = await sut.captureReportSession();
+        expect(reportSession, isNotNull);
+        configuration.token = 'different-account';
+        configuration.sessionRevision++;
+        final tweet = firstSessionResponse.tweets.first as TweetEntity;
+
+        expect(
+            (await sut.report(tweet, 'reason', expectedSession: reportSession))
+                .isLeft(),
+            isTrue);
+        verifyNever(() => repository.report(
+            option: any(named: 'option'),
+            expectedToken: any(named: 'expectedToken')));
       });
 
       test('failed logout keeps old feed hidden until it is fetched again',

@@ -78,7 +78,10 @@ class AppModule extends Module {
           ),
         ),
         Bind.lazySingleton<IAppConfiguration>(
-          (i) => AppConfiguration(storage: i.get<ILocalStorage>()),
+          (i) => AppConfiguration(
+            storage: i.get<ILocalStorage>(),
+            analytics: i.get<AnalyticsWrapper>(),
+          ),
         ),
         Bind.factory<LocalStore<UserProfileEntity>>(
           (i) => UserProfileStore(
