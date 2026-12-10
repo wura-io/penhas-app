@@ -10,23 +10,30 @@ import '../entities/tweet_session_entity.dart';
 abstract class ITweetRepository {
   Future<Either<Failure, TweetSessionEntity>> fetch({
     required TweetRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, TweetSessionEntity>> current({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, TweetEntity>> create({
     required TweetCreateRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, TweetEntity>> reply({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, TweetEntity>> like({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, ValidField>> delete({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   });
   Future<Either<Failure, ValidField>> report({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   });
 }

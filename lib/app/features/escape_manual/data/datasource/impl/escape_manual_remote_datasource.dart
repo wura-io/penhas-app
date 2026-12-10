@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import '../../../../../core/extension/date_time.dart';
 import '../../../../../core/extension/iterable.dart';
+import '../../../../../core/error/exceptions.dart';
 import '../../../../../core/network/api_client.dart';
 import '../../../../../core/storage/object_store.dart';
 import '../../../../../core/types/json.dart';
@@ -55,6 +56,7 @@ class EscapeManualRemoteDatasource implements IEscapeManualRemoteDatasource {
 
       return EscapeManualRemoteModel.fromJson(result);
     } catch (e, stack) {
+      if (e is ApiProviderSessionChangedError) rethrow;
       if (cached == null) rethrow;
       logError(e, stack);
       return EscapeManualRemoteModel.fromJson(cached);

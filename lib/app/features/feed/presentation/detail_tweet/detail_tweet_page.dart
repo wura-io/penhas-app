@@ -260,6 +260,7 @@ class _ReplyTweetState extends State<_ReplyTweet> {
               TweetBody(
                 content: _tweet.content,
                 badges: _tweet.badges,
+                mediaUrls: _tweet.mediaUrls,
               ),
               TweetBottom(tweet: _tweet, controller: controller),
               if (_isComment && _tweet.totalReply > 0)

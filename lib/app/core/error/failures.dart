@@ -13,6 +13,8 @@ class UnknownFailure extends Failure {}
 
 class ServerFailure extends Failure {}
 
+class SessionTransitionFailure extends Failure {}
+
 class ServerSideSessionFailed extends Failure {}
 
 class InternetConnectionFailure extends Failure {}

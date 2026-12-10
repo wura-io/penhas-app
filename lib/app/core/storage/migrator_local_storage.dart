@@ -39,6 +39,7 @@ class MigratorLocalStorage implements ILocalStorage {
 
   Future<String?> _migrateFromPreferencesIfNeeded(String key) async {
     final value = await _sharedPreferencesStorage.get(key);
+    if (value == null) return null;
     await Future.wait([
       _secureLocalStorage.put(key, value),
       _sharedPreferencesStorage.delete(key),

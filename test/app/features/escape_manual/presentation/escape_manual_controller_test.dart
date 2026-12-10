@@ -6,7 +6,9 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/error/failures.dart';
+import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/managers/background_task_manager.dart';
+import 'package:penhas/app/core/storage/i_local_storage.dart';
 import 'package:penhas/app/features/appstate/data/model/quiz_session_model.dart';
 import 'package:penhas/app/features/appstate/domain/entities/app_state_entity.dart';
 import 'package:penhas/app/features/authentication/presentation/shared/page_progress_indicator.dart';
@@ -188,6 +190,96 @@ void main() {
           );
         },
       );
+
+      test('session cancellation clears previous manual without server error',
+          () async {
+        const manual = EscapeManualEntity(
+          assistant: EscapeManualAssistantEntity(
+            explanation: 'previous account',
+            action: EscapeManualAssistantActionEntity(
+              text: 'button text',
+              quizSession: QuizSessionEntity(sessionId: 'previous'),
+            ),
+          ),
+          sections: [],
+        );
+        final updates = StreamController<EscapeManualEntity>.broadcast();
+        addTearDown(updates.close);
+        when(() => mockGetEscapeManual()).thenAnswer((_) => updates.stream);
+        await sut.load();
+        updates.add(manual);
+        await Future<void>.delayed(Duration.zero);
+        expect(sut.state, const EscapeManualState.loaded(manual));
+
+        updates.addError(SessionTransitionFailure());
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sut.state, const EscapeManualState.initial());
+      });
+
+      test('session cancellation reloads only the authenticated account',
+          () async {
+        final storage = _TokenStorage()
+          ..data['br.com.penhas.tokenServer'] = 'current-account';
+        const manual = EscapeManualEntity(
+          assistant: EscapeManualAssistantEntity(
+            explanation: 'current account',
+            action: EscapeManualAssistantActionEntity(
+              text: 'button text',
+              quizSession: QuizSessionEntity(sessionId: 'current'),
+            ),
+          ),
+          sections: [],
+        );
+        sut = EscapeManualController(
+          getEscapeManual: mockGetEscapeManual,
+          startEscapeManual: mockStartEscapeManual,
+          updateTask: mockUpdateEscapeManualTask,
+          deleteTask: mockDeleteEscapeManualTask,
+          backgroundTaskManager: mockBackgroundTaskManager,
+          appConfiguration: AppConfiguration(storage: storage),
+        );
+        var requests = 0;
+        final retryStarted = Completer<void>();
+        when(() => mockGetEscapeManual()).thenAnswer((_) {
+          if (++requests == 1) {
+            return Stream.error(SessionTransitionFailure());
+          }
+          retryStarted.complete();
+          return Stream.value(manual);
+        });
+
+        await sut.load();
+        await retryStarted.future.timeout(const Duration(seconds: 1));
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sut.state, const EscapeManualState.loaded(manual));
+        expect(requests, 2);
+        await sut.dispose();
+      });
+
+      test('session cancellation does not reload after logout', () async {
+        sut = EscapeManualController(
+          getEscapeManual: mockGetEscapeManual,
+          startEscapeManual: mockStartEscapeManual,
+          updateTask: mockUpdateEscapeManualTask,
+          deleteTask: mockDeleteEscapeManualTask,
+          backgroundTaskManager: mockBackgroundTaskManager,
+          appConfiguration: AppConfiguration(storage: _TokenStorage()),
+        );
+        var requests = 0;
+        when(() => mockGetEscapeManual()).thenAnswer((_) {
+          requests++;
+          return Stream.error(SessionTransitionFailure());
+        });
+
+        await sut.load();
+        await Future<void>.delayed(Duration.zero);
+
+        expect(sut.state, const EscapeManualState.initial());
+        expect(requests, 1);
+        await sut.dispose();
+      });
     });
 
     group('editTask', () {
@@ -676,6 +768,28 @@ class _FakeEscapeManualEditableTaskEntity extends Fake
 class _FakeQuizSessionModel extends Fake implements QuizSessionModel {}
 
 class _FakeLaunchOptions extends Fake implements LaunchOptions {}
+
+class _TokenStorage implements ILocalStorage {
+  final data = <String, String>{};
+
+  @override
+  Future<bool> hasKey(String key) async => data.containsKey(key);
+
+  @override
+  Future<String?> get(String key) async => data[key];
+
+  @override
+  Future<void> put(String key, String? value) async {
+    if (value == null) {
+      data.remove(key);
+    } else {
+      data[key] = value;
+    }
+  }
+
+  @override
+  Future<void> delete(String key) async => data.remove(key);
+}
 
 abstract class _IOnEscapeManualReaction {
   void call(EscapeManualReaction? reaction);

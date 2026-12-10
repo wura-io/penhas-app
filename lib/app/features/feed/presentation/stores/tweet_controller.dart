@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
+import '../../../../core/error/failures.dart';
 import '../../../../core/extension/asuka.dart';
 import '../../../../shared/design_system/widgets/buttons/penhas_button.dart';
 import '../../domain/entities/tweet_entity.dart';
@@ -44,6 +45,7 @@ class TweetController implements ITweetController {
 
   @override
   Future<void> report(TweetEntity tweet) async {
+    final dialogSession = await _useCase.captureReportSession();
     return Modular.to.showDialog(
       builder: (context) {
         final TextEditingController controller = TextEditingController();
@@ -69,12 +71,28 @@ class TweetController implements ITweetController {
             ),
             PenhasButton.text(
               child: const Text('Enviar'),
-              onPressed: () {
-                _useCase.report(tweet, controller.text).then((value) {
-                  if (context.mounted) {
-                    Navigator.of(context).pop();
-                  }
-                });
+              onPressed: () async {
+                if (dialogSession == null) {
+                  ScaffoldMessenger.of(context).showSnackBar(const SnackBar(
+                    content:
+                        Text('A sessão mudou. A denúncia não foi enviada.'),
+                  ));
+                  return;
+                }
+                final result = await _useCase.report(tweet, controller.text,
+                    expectedSession: dialogSession);
+                if (!context.mounted) return;
+                result.fold(
+                  (failure) => ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(failure is ServerSideSessionFailed ||
+                              failure is SessionTransitionFailure
+                          ? 'A sessão mudou. A denúncia não foi enviada.'
+                          : 'Não foi possível enviar a denúncia. Tente novamente.'),
+                    ),
+                  ),
+                  (_) => Navigator.of(context).pop(),
+                );
               },
             ),
           ],

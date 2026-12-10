@@ -1,10 +1,15 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/error/api_provider_error_mapper.dart';
 import 'package:penhas/app/core/error/exceptions.dart';
+import 'package:penhas/app/core/error/failures.dart';
+import 'package:penhas/app/core/managers/app_configuration.dart';
 import 'package:penhas/app/core/network/api_client.dart';
 import 'package:penhas/app/core/network/api_server_configure.dart';
 import 'package:penhas/app/core/network/interfaces/api_content_type.dart';
@@ -16,6 +21,55 @@ class MockClient extends Mock implements http.Client {}
 class FakeRequest extends Fake implements http.BaseRequest {}
 
 class MockApiServerConfigure extends Mock implements IApiServerConfigure {}
+
+class _ChangingResponse extends http.Response {
+  _ChangingResponse(this.onBytesRead) : super('previous account audio', 200);
+
+  final void Function() onBytesRead;
+
+  @override
+  Uint8List get bodyBytes {
+    onBytesRead();
+    return super.bodyBytes;
+  }
+}
+
+class _RevisionConfiguration implements IApiServerConfigure, ISessionRevision {
+  final agentStarted = Completer<void>();
+  final agentReleased = Completer<String>();
+  @override
+  int sessionRevision = 0;
+  bool sessionTransitionPending = false;
+  @override
+  Uri get baseUri => Uri.parse('https://api.example.com');
+  @override
+  Future<String?> get apiToken async =>
+      sessionTransitionPending ? '' : 'previous-account';
+  @override
+  Future<String> get userAgent {
+    agentStarted.complete();
+    return agentReleased.future;
+  }
+}
+
+class _NotifyingRevisionConfiguration extends ChangeNotifier
+    implements IApiServerConfigure, ISessionRevision {
+  @override
+  int sessionRevision = 0;
+  @override
+  bool get sessionTransitionPending => false;
+  @override
+  Uri get baseUri => Uri.parse('https://api.example.com');
+  @override
+  Future<String?> get apiToken async => 'account';
+  @override
+  Future<String> get userAgent async => 'test';
+
+  void changeSession() {
+    sessionRevision++;
+    notifyListeners();
+  }
+}
 
 void main() {
   late MockFile mockFile;
@@ -41,6 +95,305 @@ void main() {
   });
 
   group(ApiProvider, () {
+    test('local supersession differs from an HTTP unauthorized response',
+        () async {
+      expect(ApiProviderErrorMapper.map(ApiProviderSessionChangedError()),
+          SessionTransitionFailure());
+      expect(ApiProviderErrorMapper.map(ApiProviderSessionError()),
+          ServerSideSessionFailed());
+
+      when(() => apiClient.send(any())).thenAnswer((_) async =>
+          http.StreamedResponse(http.ByteStream.fromBytes(const []), 401));
+      final sut = ApiProvider(
+          serverConfiguration: serverConfiguration, apiClient: apiClient);
+      await expectLater(
+          sut.get(path: '/me/chats-messages'),
+          throwsA(allOf(isA<ApiProviderSessionError>(),
+              isNot(isA<ApiProviderSessionChangedError>()))));
+    });
+
+    test('an unpinned request cannot send after logout during header setup',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut = ApiProvider(
+        serverConfiguration: configuration,
+        apiClient: apiClient,
+      );
+
+      final pending = sut.post(path: '/me/tweets');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased.complete('test');
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('failed user agent after a session switch cannot expose cached data',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/tarefas');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased
+          .completeError(StateError('device unavailable'));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('direct request revalidates a failed header after session change',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.request(method: 'POST', path: '/me/tarefas/batch');
+      await configuration.agentStarted.future;
+      configuration.sessionRevision++;
+      configuration.agentReleased
+          .completeError(StateError('agent unavailable'));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('direct upload and download revalidate failed transport', () async {
+      final configuration = _RevisionConfiguration();
+      configuration.agentReleased.complete('test');
+      when(() => apiClient.send(any())).thenAnswer((_) async {
+        configuration.sessionRevision++;
+        throw const SocketException('upload failed');
+      });
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      await expectLater(
+          sut.upload(
+              path: '/me/audios',
+              file: http.MultipartFile.fromBytes('file', const [])),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+      final downloadConfiguration = _RevisionConfiguration();
+      downloadConfiguration.agentReleased.complete('test');
+      when(() => apiClient.get(any(), headers: any(named: 'headers')))
+          .thenAnswer((_) async {
+        downloadConfiguration.sessionRevision++;
+        throw const SocketException('download failed');
+      });
+      final download = ApiProvider(
+          serverConfiguration: downloadConfiguration, apiClient: apiClient);
+      await expectLater(
+          download.download(path: '/me/audios/old', file: mockFile),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+    });
+
+    test('a request started during a transition cannot send an empty token',
+        () async {
+      final configuration = _RevisionConfiguration()
+        ..sessionTransitionPending = true;
+      when(() => apiClient.send(any())).thenAnswer((_) async =>
+          http.StreamedResponse(http.ByteStream.fromBytes(const []), 200));
+      final sut = ApiProvider(
+        serverConfiguration: configuration,
+        apiClient: apiClient,
+      );
+
+      final pending = expectLater(sut.post(path: '/me/tweets'),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+      await Future<void>.delayed(Duration.zero);
+      configuration.sessionTransitionPending = false;
+      configuration.agentReleased.complete('test');
+
+      await pending;
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('download cannot write old account bytes after a session change',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final response = Completer<http.Response>();
+      when(() => apiClient.get(any(), headers: any(named: 'headers')))
+          .thenAnswer((_) => response.future);
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending =
+          sut.download(path: '/me/audios/recording', file: mockFile);
+      await configuration.agentStarted.future;
+      configuration.agentReleased.complete('test');
+      await untilCalled(
+          () => apiClient.get(any(), headers: any(named: 'headers')));
+      configuration.sessionRevision++;
+      response.complete(http.Response('previous account audio', 200));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => mockFile.writeAsBytesSync(any()));
+    });
+
+    test('download checks the session after extracting bytes before writing',
+        () async {
+      final configuration = _RevisionConfiguration();
+      configuration.agentReleased.complete('test');
+      when(() => apiClient.get(any(), headers: any(named: 'headers')))
+          .thenAnswer((_) async =>
+              _ChangingResponse(() => configuration.sessionRevision++));
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      await expectLater(
+          sut.download(path: '/me/audios/recording', file: mockFile),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => mockFile.writeAsBytesSync(any()));
+    });
+
+    test('stale streamed response is canceled before its body is parsed',
+        () async {
+      final configuration = _RevisionConfiguration();
+      configuration.agentReleased.complete('test');
+      var canceled = false;
+      final body = StreamController<List<int>>(onCancel: () => canceled = true);
+      when(() => apiClient.send(any())).thenAnswer((_) async {
+        configuration.sessionRevision++;
+        return http.StreamedResponse(body.stream, 200);
+      });
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      try {
+        await expectLater(sut.get(path: '/me/tweets'),
+            throwsA(isA<ApiProviderSessionChangedError>()));
+        expect(canceled, isTrue);
+      } finally {
+        if (!canceled) await body.stream.listen((_) {}).cancel();
+        await body.close();
+      }
+    });
+
+    test('partially streamed response is canceled as soon as session changes',
+        () async {
+      final configuration = _NotifyingRevisionConfiguration();
+      var canceled = false;
+      final reading = Completer<void>();
+      final body = StreamController<List<int>>(
+        onListen: reading.complete,
+        onCancel: () => canceled = true,
+      );
+      when(() => apiClient.send(any()))
+          .thenAnswer((_) async => http.StreamedResponse(body.stream, 200));
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/tarefas');
+      try {
+        await reading.future.timeout(const Duration(seconds: 1));
+        body.add(utf8.encode('old account'));
+        await Future<void>.delayed(Duration.zero);
+        configuration.changeSession();
+
+        await expectLater(
+                pending, throwsA(isA<ApiProviderSessionChangedError>()))
+            .timeout(const Duration(milliseconds: 300));
+        expect(canceled, isTrue);
+      } finally {
+        await body.close();
+        configuration.dispose();
+      }
+    });
+
+    test('a network failure after logout cannot expose an old manual cache',
+        () async {
+      final configuration = _RevisionConfiguration();
+      configuration.agentReleased.complete('test');
+      final started = Completer<void>();
+      final response = Completer<http.StreamedResponse>();
+      when(() => apiClient.send(any())).thenAnswer((_) {
+        started.complete();
+        return response.future;
+      });
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/tarefas');
+      await started.future;
+      configuration.sessionRevision++;
+      response.completeError(const SocketException('network unavailable'));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+    });
+
+    test('GET cannot deliver an old account body after the session changes',
+        () async {
+      final configuration = _RevisionConfiguration();
+      final response = Completer<http.StreamedResponse>();
+      when(() => apiClient.send(any())).thenAnswer((_) => response.future);
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+
+      final pending = sut.get(path: '/me/chats-messages');
+      await configuration.agentStarted.future;
+      configuration.agentReleased.complete('test');
+      await untilCalled(() => apiClient.send(any()));
+      configuration.sessionRevision++;
+      response.complete(http.StreamedResponse(
+          http.ByteStream.fromBytes(utf8.encode('old account messages')), 200));
+
+      await expectLater(
+          pending, throwsA(isA<ApiProviderSessionChangedError>()));
+    });
+
+    test('an in-flight account transition never sends the preceding token',
+        () async {
+      final configuration = _RevisionConfiguration()
+        ..sessionTransitionPending = true;
+      final sut =
+          ApiProvider(serverConfiguration: configuration, apiClient: apiClient);
+      configuration.agentReleased.complete('test');
+
+      await expectLater(sut.get(path: '/me/chats-messages'),
+          throwsA(isA<ApiProviderSessionChangedError>()));
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('a changed credential blocks a pinned write before HTTP send',
+        () async {
+      when(() => serverConfiguration.apiToken)
+          .thenAnswer((_) async => 'new-account');
+      final sut = ApiProvider(
+        serverConfiguration: serverConfiguration,
+        apiClient: apiClient,
+      );
+
+      await expectLater(
+        sut.post(path: '/timeline/a/report', expectedToken: 'previous-account'),
+        throwsA(isA<ApiProviderSessionError>()),
+      );
+      verifyNever(() => apiClient.send(any()));
+    });
+
+    test('lowercase custom api-key cannot replace a pinned token', () async {
+      final sut = ApiProvider(
+        serverConfiguration: serverConfiguration,
+        apiClient: apiClient,
+      );
+
+      await expectLater(
+        sut.post(
+            path: '/timeline/a/report',
+            expectedToken: 'my_strong_token',
+            headers: {'x-api-key': 'another-account'}),
+        throwsA(isA<ApiProviderSessionError>()),
+      );
+      verifyNever(() => apiClient.send(any()));
+    });
+
     test('must configure uri and header correct', () async {
       // arrange
       const String path = 'some_path';

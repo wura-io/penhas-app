@@ -30,34 +30,69 @@ class AppStateUseCase {
   final AnalyticsWrapper _analytics;
 
   Future<Either<Failure, AppStateEntity>> check() async {
+    if (_sessionTransitionPending) return left(SessionTransitionFailure());
+    final revision = _sessionRevision;
     final currentState = await _appStateRepository.check();
+    if (_sessionTransitionPending || _sessionRevision != revision) {
+      return left(SessionTransitionFailure());
+    }
     return currentState.fold(
       (failure) => left(failure),
-      (appState) => _processAppState(appState),
+      (appState) => _processAppState(appState, revision),
     );
   }
 
   Future<Either<Failure, AppStateEntity>> update(
     UpdateUserProfileEntity update,
   ) async {
+    if (_sessionTransitionPending) return left(SessionTransitionFailure());
+    final revision = _sessionRevision;
     final currentState = await _appStateRepository.update(update);
+    if (_sessionTransitionPending || _sessionRevision != revision) {
+      return left(SessionTransitionFailure());
+    }
 
     return currentState.fold(
       (failure) => left(failure),
-      (appState) => _processAppState(appState),
+      (appState) => _processAppState(appState, revision),
     );
+  }
+
+  int? get _sessionRevision {
+    final configuration = _appConfiguration;
+    return configuration is AppConfiguration
+        ? configuration.sessionRevision
+        : null;
+  }
+
+  bool get _sessionTransitionPending {
+    final configuration = _appConfiguration;
+    return configuration is AppConfiguration &&
+        configuration.sessionTransitionPending;
   }
 
   Future<Either<Failure, AppStateEntity>> _processAppState(
     AppStateEntity appStateEntity,
+    int? revision,
   ) async {
-    final userProfile = appStateEntity.userProfile;
-    if (userProfile != null) {
-      await _userProfileStore.save(userProfile);
+    Future<void> persist() async {
+      final userProfile = appStateEntity.userProfile;
+      if (userProfile != null) {
+        await _userProfileStore.save(userProfile);
+      }
+      await _analytics.setProperties(appStateEntity.analyticsProps);
+      await _appConfiguration.saveAppModes(appStateEntity.appMode);
+      await _appModulesServices.save(appStateEntity.modules);
     }
-    _analytics.setProperties(appStateEntity.analyticsProps);
-    await _appConfiguration.saveAppModes(appStateEntity.appMode);
-    await _appModulesServices.save(appStateEntity.modules);
+
+    final configuration = _appConfiguration;
+    if (revision != null && configuration is AppConfiguration) {
+      if (!await configuration.runIfSessionCurrent(revision, persist)) {
+        return left(SessionTransitionFailure());
+      }
+    } else {
+      await persist();
+    }
     return right(appStateEntity);
   }
 }

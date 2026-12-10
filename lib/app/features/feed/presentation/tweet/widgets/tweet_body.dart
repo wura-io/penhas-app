@@ -1,22 +1,32 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_html/flutter_html.dart';
+import 'package:flutter_modular/flutter_modular.dart';
+import 'package:http/http.dart' as http;
 
+import '../../../../../core/network/api_server_configure.dart';
 import '../../../../../shared/design_system/text_styles.dart';
 import '../../../../../shared/design_system/widgets/badges/user_close_badge_widget.dart';
 import '../../../../../shared/navigation/app_navigator.dart';
 import '../../../../../shared/utils/html_link.dart';
 import '../../../data/models/tweet_model.dart';
 import '../../../domain/entities/tweet_badge_entity.dart';
+import 'tweet_media_images.dart';
 
 class TweetBody extends StatelessWidget {
   const TweetBody({
     super.key,
     required String? content,
     required this.badges,
+    this.mediaUrls = const [],
+    this.configuration,
+    this.mediaClient,
   }) : bodyContent = content;
 
   final String? bodyContent;
   final List<TweetBadgeEntity> badges;
+  final List<String> mediaUrls;
+  final IApiServerConfigure? configuration;
+  final http.Client? mediaClient;
 
   @override
   Widget build(BuildContext context) {
@@ -49,6 +59,13 @@ class TweetBody extends StatelessWidget {
             ),
           ),
           htmlBody,
+          if (mediaUrls.isNotEmpty)
+            TweetMediaImages(
+              mediaUrls: mediaUrls,
+              configuration:
+                  configuration ?? Modular.get<IApiServerConfigure>(),
+              client: mediaClient,
+            ),
         ],
       ),
     );

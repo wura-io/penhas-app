@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:dartz/dartz.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
+import 'package:penhas/app/core/error/failures.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_engage_request_option.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_entity.dart';
 import 'package:penhas/app/features/feed/domain/entities/tweet_request_option.dart';
@@ -102,6 +105,45 @@ void main() {
             tweetEntity2,
           ],
         );
+      });
+
+      test(
+          'late reply updates the refreshed parent instead of its old snapshot',
+          () async {
+        final sut = FeedUseCases(
+          repository: repository,
+          filterPreference: filterPreference,
+        );
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(firstSessionResponse));
+        await sut.fetchNewestTweet();
+        final replyResult = Completer<Either<Failure, TweetEntity>>();
+        final replyStarted = Completer<void>();
+        when(() => repository.reply(option: any(named: 'option')))
+            .thenAnswer((_) {
+          replyStarted.complete();
+          return replyResult.future;
+        });
+
+        final replying = sut.reply(mainTweet: tweetEntity1, comment: 'hello');
+        await replyStarted.future.timeout(const Duration(seconds: 1));
+        final refreshed = tweetEntity1.copyWith(totalLikes: 7, totalReply: 3);
+        when(() => repository.fetch(option: any(named: 'option')))
+            .thenAnswer((_) async => right(TweetSessionEntity(
+                  nextPage: null,
+                  hasMore: false,
+                  orderBy: TweetSessionOrder.latestFirst,
+                  tweets: [refreshed],
+                )));
+        await sut.reloadTweetFeed();
+        replyResult.complete(right(tweetEntity3));
+        expect((await replying).isRight(), isTrue);
+
+        final feed = await sut.tweetList().first;
+        final parent = feed.tweets.first as TweetEntity;
+        expect(parent.totalLikes, 7);
+        expect(parent.totalReply, 4);
+        expect(parent.lastReply, [tweetEntity3]);
       });
 
       test(

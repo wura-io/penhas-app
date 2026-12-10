@@ -10,6 +10,7 @@ import '../../../../core/managers/local_store.dart';
 import '../../../../core/managers/location_services.dart';
 import '../../../../core/managers/modules_sevices.dart';
 import '../../../../core/network/api_client.dart';
+import '../../../../core/network/api_server_configure.dart';
 import '../../../../core/storage/cache_storage.dart';
 import '../../../../core/storage/persistent_storage.dart';
 import '../../../appstate/data/repositories/app_state_repository.dart';
@@ -142,6 +143,7 @@ class MainboardModule extends Module {
           (i) => FeedUseCases(
             repository: i.get<ITweetRepository>(),
             filterPreference: i.get<TweetFilterPreference>(),
+            configuration: i.get<IApiServerConfigure>(),
           ),
         ),
         Bind.factory<IFilterSkillRepository>(
@@ -622,12 +624,6 @@ class MainboardModule extends Module {
         Bind.factory<ITweetFilterPreferenceRepository>(
           (i) => TweetFilterPreferenceRepository(
             apiProvider: i.get<IApiProvider>(),
-          ),
-        ),
-        Bind<FeedUseCases>(
-          (i) => FeedUseCases(
-            repository: i<ITweetRepository>(),
-            filterPreference: i<TweetFilterPreference>(),
           ),
         ),
         Bind.factory<SecurityModeActionFeature>(

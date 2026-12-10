@@ -22,4 +22,6 @@ class NetworkServerException implements Exception {}
 
 class ApiProviderSessionError extends NonCriticalError {}
 
+class ApiProviderSessionChangedError extends ApiProviderSessionError {}
+
 class InternetConnectionException implements Exception {}

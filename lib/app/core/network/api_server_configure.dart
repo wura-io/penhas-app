@@ -1,4 +1,5 @@
 import 'package:device_info_plus/device_info_plus.dart';
+import 'package:flutter/foundation.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import 'package:platform/platform.dart';
 
@@ -10,7 +11,21 @@ abstract class IApiServerConfigure {
   Future<String> get userAgent;
 }
 
-class ApiServerConfigure implements IApiServerConfigure {
+abstract interface class IStrictApiTokenReader {
+  Future<String?> get verifiedApiToken;
+}
+
+abstract interface class ISessionCredentialGuard {
+  Future<bool> get credentialsBlocked;
+}
+
+class ApiServerConfigure
+    implements
+        IApiServerConfigure,
+        Listenable,
+        ISessionRevision,
+        IStrictApiTokenReader,
+        ISessionCredentialGuard {
   ApiServerConfigure({
     required IAppConfiguration appConfiguration,
     Platform? platform,
@@ -28,6 +43,54 @@ class ApiServerConfigure implements IApiServerConfigure {
 
   @override
   Future<String?> get apiToken => _appConfiguration.apiToken;
+
+  @override
+  Future<String?> get verifiedApiToken {
+    final app = _appConfiguration;
+    return app is AppConfiguration ? app.readApiTokenStrict() : app.apiToken;
+  }
+
+  @override
+  Future<bool> get credentialsBlocked {
+    final app = _appConfiguration;
+    return app is AppConfiguration
+        ? app.credentialsBlocked
+        : Future<bool>.value(false);
+  }
+
+  @override
+  int get sessionRevision {
+    final app = _appConfiguration;
+    return app is ISessionRevision
+        ? (app as ISessionRevision).sessionRevision
+        : 0;
+  }
+
+  @override
+  bool get sessionTransitionPending {
+    final app = _appConfiguration;
+    return app is ISessionRevision &&
+        (app as ISessionRevision).sessionTransitionPending;
+  }
+
+  Future<void> waitForSessionTransition() {
+    final app = _appConfiguration;
+    return app is AppConfiguration
+        ? app.waitForSessionTransition()
+        : Future<void>.value();
+  }
+
+  @override
+  void addListener(VoidCallback listener) {
+    final app = _appConfiguration;
+    if (app is Listenable) (app as Listenable).addListener(listener);
+  }
+
+  @override
+  void removeListener(VoidCallback listener) {
+    final app = _appConfiguration;
+    if (app is Listenable) (app as Listenable).removeListener(listener);
+  }
 
   @override
   Future<String> get userAgent => _userAgent();

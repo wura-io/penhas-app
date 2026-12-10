@@ -2,6 +2,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_modular/flutter_modular.dart';
 
 import '../../core/managers/background_task_manager.dart';
+import '../../core/managers/app_configuration.dart';
 import '../../core/network/api_client.dart';
 import '../../core/storage/cache_storage.dart';
 import '../../core/storage/persistent_storage.dart';
@@ -27,6 +28,7 @@ class EscapeManualModule extends WidgetModule {
   @override
   Widget get view => EscapeManualPage(
         controller: EscapeManualController(
+            appConfiguration: Modular.get<IAppConfiguration>(),
             backgroundTaskManager: Modular.get<IBackgroundTaskManager>(),
             deleteTask: DeleteEscapeManualTaskUseCase(
                 repository: EscapeManualRepository(
@@ -71,6 +73,7 @@ class EscapeManualModule extends WidgetModule {
   final List<Bind<Object>> binds = [
     Bind.lazySingleton(
       (i) => EscapeManualController(
+        appConfiguration: i.get<IAppConfiguration>(),
         getEscapeManual: i.get(),
         startEscapeManual: i.get(),
         updateTask: i.get(),
