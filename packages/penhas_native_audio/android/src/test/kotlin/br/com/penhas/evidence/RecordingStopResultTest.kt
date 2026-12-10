@@ -6,6 +6,7 @@ import androidx.test.core.app.ApplicationProvider
 import br.com.penhas.evidence.core.CaptureSession
 import br.com.penhas.evidence.core.EvidenceStore
 import br.com.penhas.evidence.core.SignedJournal
+import br.com.penhas.evidence.core.appendCompletedRead
 import java.io.File
 import java.security.KeyPairGenerator
 import java.security.Signature
@@ -15,6 +16,7 @@ import java.util.UUID
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
@@ -27,6 +29,19 @@ import org.robolectric.annotation.Config
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [28])
 class RecordingStopResultTest {
+    @Test fun failedFinalizationRejectsPendingStop() {
+        val error = terminalStopError(mapOf(
+            "state" to "failed", "message" to "Cannot persist final chunk",
+        ))
+        val replies = mutableListOf<String?>()
+        NativeRuntime.stopReplies.add { replyError, _ -> replies.add(replyError) }
+        NativeRuntime.stopped(error)
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("Cannot persist final chunk"), replies)
+        assertEquals(0, NativeRuntime.stopReplies.size)
+    }
+
     private fun capture(beforeWrite: (String) -> Unit = {}): Pair<EvidenceStore, CaptureSession> {
         val context = ApplicationProvider.getApplicationContext<android.content.Context>()
         val root = File(context.cacheDir, "recording-stop-${UUID.randomUUID()}")
@@ -63,10 +78,11 @@ class RecordingStopResultTest {
 
         NativeRuntime.stopRequested = true
         try {
-            val peak = appendCompletedRead(recording, shortArrayOf(120), 1, NativeRuntime.stopRequested)
+            val read = appendCompletedRead(recording, shortArrayOf(120), 1, NativeRuntime.stopRequested, first = true)
             recording.stop()
 
-            assertEquals(120, peak)
+            assertEquals(120, read.peak)
+            assertFalse(read.confirmStart)
             assertEquals(1, recording.snapshot().capturedFrames)
             assertEquals("stopped", recording.snapshot().state)
         } finally {
@@ -126,13 +142,13 @@ class RecordingStopResultTest {
         }
     }
 
-    @Test fun onlyConfirmedStoppedStateSucceeds() {
+    @Test fun onlyPersistedStoppedStateSucceeds() {
         assertNull(terminalStopError(mapOf("state" to "stopped", "session" to "current")))
         assertEquals("Recording finalization not confirmed",
             terminalStopError(mapOf("state" to "recording")))
     }
 
-    @Test fun terminalReplyCannotCompleteTheNextRecording() {
+    @Test fun previousStopReplyCannotFinishTheNextCapture() {
         val replies = mutableListOf<String?>()
         NativeRuntime.stopReplies.add { error, _ -> replies.add("A:$error") }
         NativeRuntime.stopped("A failed")
@@ -144,16 +160,39 @@ class RecordingStopResultTest {
         NativeRuntime.stopReplies.clear()
     }
 
-    @Test fun previousSessionCannotStopTheNextCapture() {
+    @Test fun staleSessionCannotRequestStopOfAnActiveCapture() {
+        val earlierSession = "A"
         NativeRuntime.active = true
         NativeRuntime.activeSession = "B"
         NativeRuntime.stopRequested = false
-        val errors = mutableListOf<String?>()
-        NativeRuntime.requestStop("A") { error, _ -> errors.add(error) }
+        val replies = mutableListOf<String?>()
 
+        NativeRuntime.requestStop(earlierSession) { error, _ -> replies.add(error) }
         assertEquals(false, NativeRuntime.stopRequested)
         assertEquals(0, NativeRuntime.stopReplies.size)
-        assertEquals(listOf("Recording session changed"), errors)
+        assertEquals(listOf("Recording session changed"), replies)
+        NativeRuntime.active = false
+        NativeRuntime.activeSession = null
+    }
+
+    @Test fun stopReplyKeepsItsOwnTerminalSnapshot() {
+        val sessions = mutableListOf<String?>()
+        NativeRuntime.stopReplies.add { _, terminal -> sessions.add(terminal?.get("session") as? String) }
+        NativeRuntime.stopped(null, mapOf("state" to "stopped", "session" to "A"))
+        NativeRuntime.state = mapOf("state" to "recording", "session" to "B")
+        shadowOf(Looper.getMainLooper()).idle()
+
+        assertEquals(listOf("A"), sessions)
+    }
+
+    @Test fun completedSessionCanBeConfirmedWhileAnotherCaptureRemainsActive() {
+        NativeRuntime.active = true
+        NativeRuntime.activeSession = "B"
+        NativeRuntime.stopRequested = false
+
+        assertEquals(true, NativeRuntime.shouldConfirmStoredSession("A"))
+        assertEquals(false, NativeRuntime.shouldConfirmStoredSession("B"))
+        assertEquals(false, NativeRuntime.stopRequested)
         NativeRuntime.active = false
         NativeRuntime.activeSession = null
     }
@@ -222,25 +261,4 @@ class RecordingStopResultTest {
         }
     }
 
-    @Test fun stopCallbackUsesTheTerminalSnapshotForItsSession() {
-        val sessions = mutableListOf<String?>()
-        NativeRuntime.stopReplies.add { _, terminal -> sessions.add(terminal?.get("session") as? String) }
-        NativeRuntime.stopped(null, mapOf("state" to "stopped", "session" to "A"))
-        NativeRuntime.state = mapOf("state" to "recording", "session" to "B")
-        shadowOf(Looper.getMainLooper()).idle()
-
-        assertEquals(listOf("A"), sessions)
-    }
-
-    @Test fun completedSessionCanBeConfirmedWhileAnotherCaptureRemainsActive() {
-        NativeRuntime.active = true
-        NativeRuntime.activeSession = "B"
-        NativeRuntime.stopRequested = false
-
-        assertEquals(true, NativeRuntime.shouldConfirmStoredSession("A"))
-        assertEquals(false, NativeRuntime.shouldConfirmStoredSession("B"))
-        assertEquals(false, NativeRuntime.stopRequested)
-        NativeRuntime.active = false
-        NativeRuntime.activeSession = null
-    }
 }

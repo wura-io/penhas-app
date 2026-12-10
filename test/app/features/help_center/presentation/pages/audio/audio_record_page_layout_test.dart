@@ -21,6 +21,11 @@ class _AudioRouteModule extends Module {
         ChildRoute('/', child: (_, __) => const Scaffold(body: Text('Início'))),
         ChildRoute('/record',
             child: (_, __) => AudioRecordPage(controller: controller)),
+        ChildRoute('/mainboard/helpcenter/audios',
+            child: (_, args) => Scaffold(
+                body: Text(args.data == true
+                    ? 'Áudio gravado e salvo em Minhas gravações'
+                    : 'Minhas gravações'))),
       ];
 }
 
@@ -132,7 +137,8 @@ void main() {
     await tester.pump();
     events.add(AudioActivity('00:05:50', 0, status: 'stopped'));
     await tester.pumpAndSettle();
-    expect(find.text('Início'), findsOneWidget);
+    expect(
+        find.text('Áudio gravado e salvo em Minhas gravações'), findsOneWidget);
     expect(find.byType(AudioRecordPage), findsNothing);
     verify(() => services.stop()).called(1);
     verify(() => services.dispose()).called(1);

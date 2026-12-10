@@ -31,6 +31,12 @@ name: Native recording survives background and stops
     id: "audio-stop"
 - extendedWaitUntil:
     visible:
+      text: "Áudio gravado e salvo em Minhas gravações"
+    timeout: 15000
+- tapOn:
+    point: "7%,10%"
+- extendedWaitUntil:
+    visible:
       id: "audio-start"
     timeout: 15000
 - assertNotVisible:

@@ -21,6 +21,53 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertTrue(try store.recoveryIssues().contains { $0.reason == "signed_transition_uncertain" })
     }
 
+    func testFailedBeginDoesNotReclassifyAnotherInterruptedSession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var failNextBegin = false
+        var sessionWrites = 0
+        let store = try EvidenceStore(root: root, beforeWrite: { kind in
+            if failNextBegin && kind == "session" {
+                sessionWrites += 1
+                if sessionWrites == 2 { throw StoreError.invalid }
+            }
+        })
+        let previous = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: previous,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+        let attempted = UUID().uuidString
+        failNextBegin = true
+
+        XCTAssertThrowsError(try CaptureSession(store: store, owner: "a", session: attempted,
+            sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10))
+        XCTAssertEqual(try store.session(previous, owner: "a").state, "interrupted")
+        XCTAssertEqual(try store.session(attempted, owner: "a").state, "needs_user_action")
+    }
+
+    func testFailedBeginPreservesBothStartAndReconciliationErrors() throws {
+        enum WriteFailure: Error { case begin, recovery }
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        var writes = 0
+        let store = try EvidenceStore(root: root, beforeWrite: { kind in
+            if kind == "session" {
+                writes += 1
+                if writes == 2 { throw WriteFailure.begin }
+                if writes == 3 { throw WriteFailure.recovery }
+            }
+        })
+
+        XCTAssertThrowsError(try store.beginSession(UUID().uuidString, owner: "a", sampleRate: 8000)) { error in
+            guard let combined = error as? SessionStartRecoveryFailure else {
+                return XCTFail("Both errors should be retained")
+            }
+            XCTAssertTrue(combined.start is WriteFailure)
+            XCTAssertTrue(combined.recovery is WriteFailure)
+        }
+    }
+
     func testStopBeforeFirstSampleCannotBeConfirmedAsSaved() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -533,6 +580,20 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(try capture.snapshot().state, "stopped")
         XCTAssertEqual(try capture.snapshot().capturedFrames, 1)
         XCTAssertEqual(try capture.snapshot().events.count, count)
+    }
+
+    func testInterruptedEmptyCaptureCannotBeConfirmedAsSaved() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.interrupt(reason: "audio_route_changed")
+
+        XCTAssertThrowsError(try store.confirmStop(id, owner: "a"))
+        XCTAssertEqual(try store.session(id, owner: "a").state, "interrupted")
+        XCTAssertEqual(try store.session(id, owner: "a").capturedFrames, 0)
     }
 
     func testPermittedResumeWaitsForSamplesAndPreservesSegmentOrderAndGap() throws {

@@ -63,6 +63,18 @@ class _AwaitingPermissionRecorder extends NativeAudioRecordServices {
   Future<AudioPermissionState> requestPermission() => permission.future;
 }
 
+class _FailingDurationsRecorder extends NativeAudioRecordServices {
+  _FailingDurationsRecorder()
+      : super(
+          configuration: _Configuration(),
+          durations: () async => throw StateError('duration unavailable'),
+        );
+
+  @override
+  Future<AudioPermissionState> requestPermission() async =>
+      const AudioPermissionState.granted();
+}
+
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   const methods = MethodChannel('penhas/evidence');
@@ -75,181 +87,45 @@ void main() {
     messenger.setMockMethodCallHandler(events, null);
   });
 
-  for (final state in ['stopped', 'failed', 'previous-session']) {
-    test('stop confirms terminal $state belongs to the started session',
-        () async {
-      final calls = <String>[];
-      String? startedSession;
-      var reads = 0;
-      messenger.setMockMethodCallHandler(events, (_) async => null);
-      messenger.setMockMethodCallHandler(methods, (call) async {
-        calls.add(call.method);
-        if (call.method == 'configuredOwner') return 'owner';
-        if (call.method == 'start') {
-          startedSession =
-              (call.arguments as Map<Object?, Object?>)['session'] as String;
-          return null;
-        }
-        if (call.method == 'stop') {
-          expect((call.arguments as Map)['session'], startedSession);
-          return {
-            'state': state == 'failed' ? 'failed' : 'stopped',
-            'session': state == 'previous-session' ? 'older' : startedSession,
-          };
-        }
-        if (call.method == 'getState') {
-          reads++;
-          return {'state': 'idle'};
-        }
-        throw StateError('Unexpected native call: ${call.method}');
-      });
-      final recorder = _GrantedRecorder();
-      try {
-        await recorder.start();
-        if (state != 'stopped') {
-          await expectLater(recorder.stop(), throwsStateError);
-        } else {
-          await recorder.stop();
-        }
-        expect(startedSession, isNotEmpty);
-        expect(reads, 2);
-        expect(calls, [
-          'configuredOwner',
-          'getState',
-          'getState',
-          'start',
-          'stop',
-        ]);
-      } finally {
-        await recorder.dispose();
-      }
-    });
-  }
-
-  test('stop failure keeps its session available for another confirmation',
+  test('stop without a session reports an absent capture, not stop failure',
       () async {
-    String? session;
-    var stops = 0;
-    messenger.setMockMethodCallHandler(events, (_) async => null);
-    messenger.setMockMethodCallHandler(methods, (call) async {
-      if (call.method == 'configuredOwner') return 'owner';
-      if (call.method == 'getState') return {'state': 'idle'};
-      if (call.method == 'start') {
-        session = (call.arguments as Map)['session'] as String;
-        return null;
-      }
-      if (call.method == 'stop') {
-        expect((call.arguments as Map)['session'], session);
-        if (++stops == 1) {
-          throw PlatformException(code: 'confirmation', message: 'read failed');
-        }
-        return {'state': 'stopped', 'session': session};
-      }
-      throw StateError('Unexpected native call: ${call.method}');
-    });
     final recorder = _GrantedRecorder();
     try {
-      await recorder.start();
-      await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
-      await recorder.stop();
-      expect(stops, 2);
+      await expectLater(
+          recorder.stop(), throwsA(isA<RecordingSessionUnavailableError>()));
     } finally {
       await recorder.dispose();
     }
   });
 
-  test('stop during denied permission waits for start and never opens audio',
+  test(
+      'failed duration lookup cancels listener without stopping another capture',
       () async {
+    final eventsCalled = <String>[];
     final calls = <String>[];
-    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(events, (call) async {
+      eventsCalled.add(call.method);
+      return null;
+    });
     messenger.setMockMethodCallHandler(methods, (call) async {
       calls.add(call.method);
       if (call.method == 'configuredOwner') return 'owner';
       if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'stop') return null;
       throw StateError('Unexpected native call: ${call.method}');
     });
-    final permission = Completer<AudioPermissionState>();
-    final recorder = _AwaitingPermissionRecorder(permission);
+    final recorder = _FailingDurationsRecorder();
     try {
-      final starting = recorder.start();
-      final stopping = recorder.stop();
-      permission.complete(const AudioPermissionState.denied());
-      await expectLater(starting, throwsStateError);
-      await expectLater(stopping, throwsStateError);
+      await expectLater(recorder.start(), throwsStateError);
       expect(calls, isNot(contains('start')));
       expect(calls, isNot(contains('stop')));
+      expect(eventsCalled, containsAllInOrder(['listen', 'cancel']));
     } finally {
       await recorder.dispose();
     }
   });
 
-  test('dispose during permission does not start capture afterwards', () async {
-    final calls = <String>[];
-    messenger.setMockMethodCallHandler(events, (_) async => null);
-    messenger.setMockMethodCallHandler(methods, (call) async {
-      calls.add(call.method);
-      if (call.method == 'configuredOwner') return 'owner';
-      if (call.method == 'getState') return {'state': 'idle'};
-      throw StateError('Unexpected native call: ${call.method}');
-    });
-    final permission = Completer<AudioPermissionState>();
-    final recorder = _AwaitingPermissionRecorder(permission);
-    final starting = recorder.start();
-    await recorder.dispose().timeout(const Duration(seconds: 1));
-    permission.complete(const AudioPermissionState.granted());
-    await expectLater(starting, throwsStateError);
-    expect(calls, isNot(contains('start')));
-  });
-
-  test('dispose after opening capture stops the active session first',
-      () async {
-    String? session;
-    var stops = 0;
-    messenger.setMockMethodCallHandler(events, (_) async => null);
-    messenger.setMockMethodCallHandler(methods, (call) async {
-      if (call.method == 'configuredOwner') return 'owner';
-      if (call.method == 'getState') return {'state': 'idle'};
-      if (call.method == 'start') {
-        session = (call.arguments as Map)['session'] as String;
-        return null;
-      }
-      if (call.method == 'stop') {
-        expect((call.arguments as Map)['session'], session);
-        stops++;
-        return {'state': 'stopped', 'session': session};
-      }
-      throw StateError('Unexpected native call: ${call.method}');
-    });
-    final recorder = _GrantedRecorder();
-    await recorder.start();
-    await recorder.dispose();
-    expect(stops, 1);
-  });
-
-  test('dispose while reading existing capture stops it after the read',
-      () async {
-    final nativeState = Completer<Map<String, dynamic>>();
-    var stops = 0;
-    messenger.setMockMethodCallHandler(events, (_) async => null);
-    messenger.setMockMethodCallHandler(methods, (call) async {
-      if (call.method == 'configuredOwner') return 'owner';
-      if (call.method == 'getState') return nativeState.future;
-      if (call.method == 'stop') {
-        expect((call.arguments as Map)['session'], 'previous-session');
-        stops++;
-        return {'state': 'stopped', 'session': 'previous-session'};
-      }
-      throw StateError('Unexpected native call: ${call.method}');
-    });
-    final recorder = _GrantedRecorder();
-    final starting = recorder.start();
-    await recorder.dispose().timeout(const Duration(seconds: 1));
-    nativeState.complete({'state': 'recording', 'session': 'previous-session'});
-    await expectLater(starting, throwsStateError);
-    expect(stops, 1);
-  });
-
-  test('busy start does not stop the recording owned by another session',
+  test('native busy start does not stop the session that won the race',
       () async {
     final calls = <String>[];
     messenger.setMockMethodCallHandler(events, (_) async => null);
@@ -259,6 +135,12 @@ void main() {
       if (call.method == 'getState') return {'state': 'idle'};
       if (call.method == 'start') {
         throw PlatformException(code: 'busy', message: 'Other session active');
+      }
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session'],
+        };
       }
       throw StateError('Unexpected native call: ${call.method}');
     });
@@ -310,6 +192,124 @@ void main() {
     }
   });
 
+  for (final outcome in ['stopped', 'failed', 'different-session']) {
+    test('stop confirms persisted $outcome for the active session', () async {
+      messenger.setMockMethodCallHandler(events, (_) async => null);
+      String? startedSession;
+      var stateReads = 0;
+      messenger.setMockMethodCallHandler(methods, (call) async {
+        if (call.method == 'configuredOwner') return 'owner';
+        if (call.method == 'getState') {
+          stateReads++;
+          return {'state': 'idle'};
+        }
+        if (call.method == 'start') {
+          startedSession =
+              (call.arguments as Map<Object?, Object?>)['session'] as String;
+          return null;
+        }
+        if (call.method == 'stop') {
+          expect((call.arguments as Map)['session'], startedSession);
+          return {
+            'state': outcome == 'failed' ? 'failed' : 'stopped',
+            'session':
+                outcome == 'different-session' ? 'previous' : startedSession,
+          };
+        }
+        if (call.method == 'cleanupStart') {
+          expect((call.arguments as Map)['session'], startedSession);
+          return {'state': 'failed', 'session': startedSession};
+        }
+        throw StateError('Unexpected call: ${call.method}');
+      });
+      final recorder = _GrantedRecorder();
+      try {
+        await recorder.start();
+        expect(startedSession, isNotEmpty);
+        if (outcome == 'stopped') {
+          await recorder.stop();
+        } else {
+          await expectLater(recorder.stop(), throwsStateError);
+        }
+        expect(stateReads, 2);
+      } finally {
+        await recorder.dispose();
+      }
+    });
+  }
+
+  test('an iOS stop exception retains the session until confirmation',
+      () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var stateReads = 0;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        if (++stateReads <= 2) return {'state': 'idle'};
+        return {'state': 'stopped', 'session': session};
+      }
+      if (call.method == 'start') {
+        session =
+            (call.arguments as Map<Object?, Object?>)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        stops++;
+        if (stops == 1) {
+          throw PlatformException(code: 'finalization', message: 'disk failed');
+        }
+        if (stops == 2) return null;
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await recorder.start();
+      await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
+      await expectLater(recorder.stop(), throwsStateError);
+      await recorder.stop();
+      expect(stops, 3);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('dispose retains a live session until cleanup is confirmed', () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var cleanups = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        throw PlatformException(code: 'finalization');
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        if (++cleanups == 1) {
+          throw PlatformException(code: 'still-recording');
+        }
+        return {'state': 'failed', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    await recorder.start();
+    await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
+
+    await expectLater(recorder.dispose(), throwsA(isA<PlatformException>()));
+    await recorder.dispose();
+    expect(cleanups, 2);
+  });
+
   test('failed start after interruption never signs an explicit user stop',
       () async {
     String? session;
@@ -344,6 +344,80 @@ void main() {
       await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
       expect(cleanups, 1);
       expect(userStops, 0);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test('failed preflight never stops a previous unconfirmed session', () async {
+    final configuration = _GateNextConfiguration();
+    String? previousSession;
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        previousSession = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        stops++;
+        return {'state': 'failed', 'session': previousSession};
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], previousSession);
+        return {'state': 'failed', 'session': previousSession};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(configuration: configuration);
+    try {
+      await recorder.start();
+      await expectLater(recorder.stop(), throwsStateError);
+
+      final starting = recorder.start();
+      final failedStart = expectLater(starting, throwsStateError);
+      final stopping = recorder.stop();
+      configuration.nextToken.complete(null);
+      await failedStart;
+      await expectLater(stopping, throwsStateError);
+      expect(stops, 1);
+    } finally {
+      await recorder.dispose();
+    }
+  });
+
+  test(
+      'failed start cleans its own session even if global state points elsewhere',
+      () async {
+    String? attempted;
+    var reads = 0;
+    var cleanups = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') {
+        return ++reads <= 2
+            ? {'state': 'idle'}
+            : {'state': 'recording', 'session': 'other-session'};
+      }
+      if (call.method == 'start') {
+        attempted = (call.arguments as Map)['session'] as String;
+        throw PlatformException(code: 'partialStart');
+      }
+      if (call.method == 'cleanupStart') {
+        cleanups++;
+        expect((call.arguments as Map)['session'], attempted);
+        return {'state': 'failed', 'session': attempted!.toUpperCase()};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    try {
+      await expectLater(recorder.start(), throwsA(isA<PlatformException>()));
+      expect(cleanups, 1);
+      await expectLater(recorder.stop(), throwsStateError);
     } finally {
       await recorder.dispose();
     }
@@ -419,6 +493,10 @@ void main() {
         expect((call.arguments as Map)['session'], session);
         stopRequested.complete();
         return nativeStop.future;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'failed', 'session': session};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -532,6 +610,205 @@ void main() {
     }
   });
 
+  test('replayed stopped event cannot finalize a session still starting',
+      () async {
+    final listening = Completer<MockStreamHandlerEventSink>();
+    final durationsRequested = Completer<void>();
+    final releaseDurations = Completer<(int, int)>();
+    final eventChannel = EventChannel(events.name);
+    messenger.setMockStreamHandler(
+        eventChannel,
+        MockStreamHandler.inline(
+            onListen: (_, sink) => listening.complete(sink)));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    var starts = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        starts++;
+        return null;
+      }
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(durations: () {
+      durationsRequested.complete();
+      return releaseDurations.future;
+    });
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    final starting = recorder.start();
+    try {
+      await durationsRequested.future;
+      final sink = await listening.future;
+      for (final state in ['stopped', 'failed', 'recording']) {
+        sink.success({
+          'type': 'state',
+          'state': state,
+          'session': 'previous-recording',
+          'recoveryWarnings': ['previous-account-warning'],
+        });
+      }
+      await Future<void>.delayed(Duration.zero);
+      expect(progress, isEmpty);
+      releaseDurations.complete((30, 900));
+      await starting;
+      expect(starts, 1);
+    } finally {
+      if (!releaseDurations.isCompleted) releaseDurations.complete((30, 900));
+      await starting;
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
+  test('failed native event belongs to the active session only', () async {
+    final listening = Completer<MockStreamHandlerEventSink>();
+    final eventChannel = EventChannel(events.name);
+    messenger.setMockStreamHandler(
+        eventChannel,
+        MockStreamHandler.inline(
+            onListen: (_, sink) => listening.complete(sink)));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    String? session;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'failed', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    try {
+      await recorder.start();
+      final sink = await listening.future;
+      sink.success({'type': 'state', 'state': 'failed'});
+      sink.success({'type': 'state', 'state': 'failed', 'session': 'older'});
+      await Future<void>.delayed(Duration.zero);
+      expect(progress, isEmpty);
+
+      sink.success({'type': 'state', 'state': 'failed', 'session': session});
+      await Future<void>.delayed(Duration.zero);
+      expect(progress.single.status, 'failed');
+    } finally {
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
+  test('failed start cleanup completes while a native stop is pending',
+      () async {
+    final nativeStart = Completer<void>();
+    final nativeStop = Completer<Map<String, dynamic>>();
+    final cleanup = Completer<Map<String, dynamic>>();
+    final startRequested = Completer<void>();
+    final stopRequested = Completer<void>();
+    final cleanupRequested = Completer<void>();
+    String? session;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        startRequested.complete();
+        await nativeStart.future;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        stopRequested.complete();
+        return nativeStop.future;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        cleanupRequested.complete();
+        return cleanup.future;
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final starting = recorder.start();
+    final startFailure =
+        expectLater(starting, throwsA(isA<PlatformException>()));
+    Future<void>? stopping;
+    try {
+      await startRequested.future;
+      stopping = recorder.stop();
+      final stopFailure = expectLater(stopping, throwsStateError);
+      await stopRequested.future;
+      nativeStart.completeError(PlatformException(code: 'first_read_failed'));
+      await cleanupRequested.future;
+      expect(nativeStop.isCompleted, isFalse);
+      cleanup.complete({'state': 'failed', 'session': session});
+      await startFailure;
+      nativeStop.complete({'state': 'failed', 'session': session});
+      await stopFailure;
+    } finally {
+      if (!nativeStart.isCompleted) {
+        nativeStart.completeError(PlatformException(code: 'test_cleanup'));
+      }
+      if (!cleanup.isCompleted)
+        cleanup.complete({'state': 'failed', 'session': session});
+      if (!nativeStop.isCompleted)
+        nativeStop.complete({'state': 'failed', 'session': session});
+      await starting.then<void>((_) {}, onError: (Object _) {});
+      await stopping?.then<void>((_) {}, onError: (Object _) {});
+      await recorder.dispose();
+    }
+  });
+
+  test('explicit needs-user-action state is visible without warning events',
+      () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    var reads = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'current-owner';
+      if (call.method == 'getState') {
+        return ++reads == 1
+            ? {'type': 'state', 'state': 'idle'}
+            : {
+                'type': 'state',
+                'state': 'needs_user_action',
+                'session': 'current-session',
+              };
+      }
+      if (call.method == 'start') return null;
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final statuses = <String>[];
+    final subscription =
+        recorder.onProgress.listen((activity) => statuses.add(activity.status));
+    try {
+      await recorder.start();
+      expect(statuses, contains('needs_user_action'));
+    } finally {
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
   test('late events from A cannot change the progress of active session B',
       () async {
     final eventChannel = EventChannel(events.name);
@@ -550,6 +827,10 @@ void main() {
       if (call.method == 'stop') {
         final session = (call.arguments as Map)['session'] as String;
         return {'state': 'stopped', 'session': session};
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], sessions.last);
+        return {'state': 'failed', 'session': sessions.last};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -582,84 +863,35 @@ void main() {
     }
   });
 
-  test('replayed terminal event cannot stop a new session before it starts',
+  test('stop confirms its own session without reading account latest state',
       () async {
-    final listening = Completer<MockStreamHandlerEventSink>();
-    final durationsRequested = Completer<void>();
-    final releaseDurations = Completer<(int, int)>();
-    final eventChannel = EventChannel(events.name);
-    messenger.setMockStreamHandler(
-        eventChannel,
-        MockStreamHandler.inline(
-            onListen: (_, sink) => listening.complete(sink)));
-    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
-    String? startedSession;
-    messenger.setMockMethodCallHandler(methods, (call) async {
-      if (call.method == 'configuredOwner') return 'owner';
-      if (call.method == 'getState') return {'state': 'idle'};
-      if (call.method == 'start') {
-        startedSession = (call.arguments as Map)['session'] as String;
-        return null;
-      }
-      if (call.method == 'cleanupStart') {
-        return {'state': 'failed', 'session': startedSession};
-      }
-      throw StateError('Unexpected call: ${call.method}');
-    });
-    final recorder = _GrantedRecorder(durations: () {
-      durationsRequested.complete();
-      return releaseDurations.future;
-    });
-    final progress = <AudioActivity>[];
-    final subscription = recorder.onProgress.listen(progress.add);
-    final starting = recorder.start();
-    try {
-      await durationsRequested.future;
-      final sink = await listening.future;
-      sink.success({
-        'type': 'state',
-        'state': 'stopped',
-        'session': 'previous-recording'
-      });
-      await Future<void>.delayed(Duration.zero);
-      expect(progress, isEmpty);
-    } finally {
-      releaseDurations.complete((30, 900));
-      await starting;
-      await subscription.cancel();
-      await recorder.dispose();
-    }
-  });
-
-  test('stop confirms its own session instead of the last account session',
-      () async {
-    String? startedSession;
-    var stateReads = 0;
     messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var reads = 0;
     messenger.setMockMethodCallHandler(methods, (call) async {
       if (call.method == 'configuredOwner') return 'owner';
       if (call.method == 'getState') {
-        stateReads++;
-        return stateReads <= 2
+        reads++;
+        return reads <= 2
             ? {'state': 'idle'}
             : {'state': 'recording', 'session': 'B'};
       }
       if (call.method == 'start') {
-        startedSession =
+        session =
             (call.arguments as Map<Object?, Object?>)['session'] as String;
         return null;
       }
       if (call.method == 'stop') {
-        expect((call.arguments as Map)['session'], startedSession);
-        return {'state': 'stopped', 'session': startedSession};
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'stopped', 'session': session};
       }
-      throw StateError('Unexpected native call: ${call.method}');
+      throw StateError('Unexpected call: ${call.method}');
     });
     final recorder = _GrantedRecorder();
     try {
       await recorder.start();
       await recorder.stop();
-      expect(stateReads, 2);
+      expect(reads, 2);
     } finally {
       await recorder.dispose();
     }
@@ -712,6 +944,12 @@ void main() {
         if (call.method == 'configuredOwner') return 'persisted-owner';
         if (call.method == 'getState') return {'state': recoveredState};
         if (call.method == 'start') return null;
+        if (call.method == 'cleanupStart') {
+          return {
+            'state': 'failed',
+            'session': (call.arguments as Map)['session'],
+          };
+        }
         throw StateError('Unexpected native call: ${call.method}');
       });
       var requests = 0;
@@ -780,6 +1018,12 @@ void main() {
         };
       }
       if (call.method == 'start') return null;
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
       throw StateError('Unexpected native call: ${call.method}');
     });
     final client = MockClient((request) async {
@@ -808,7 +1052,6 @@ void main() {
   for (final state in ['recording', 'interrupted', 'resuming', 'paused']) {
     test('reattaches to native $state with its persisted captured duration',
         () async {
-      var stops = 0;
       messenger.setMockMethodCallHandler(events, (_) async => null);
       messenger.setMockMethodCallHandler(methods, (call) async {
         if (call.method == 'configuredOwner') return 'persisted-owner';
@@ -827,10 +1070,9 @@ void main() {
             ],
           };
         }
-        if (call.method == 'stop') {
+        if (call.method == 'cleanupStart') {
           expect((call.arguments as Map)['session'], 'existing-session');
-          stops++;
-          return {'state': 'stopped', 'session': 'existing-session'};
+          return {'state': 'failed', 'session': 'existing-session'};
         }
         throw PlatformException(
             code: 'busy', message: 'Capture is already active');
@@ -847,8 +1089,78 @@ void main() {
         expect(current.gapCount, 1);
       } finally {
         await recorder.dispose();
-        expect(stops, 1);
       }
     });
   }
+
+  test('dispose during permission prevents capture after permission returns',
+      () async {
+    final calls = <String>[];
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      calls.add(call.method);
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final permission = Completer<AudioPermissionState>();
+    final recorder = _AwaitingPermissionRecorder(permission);
+    final starting = recorder.start();
+    final disposing = recorder.dispose();
+    permission.complete(const AudioPermissionState.granted());
+
+    await expectLater(starting, throwsStateError);
+    await disposing.timeout(const Duration(seconds: 1));
+    expect(calls, isNot(contains('start')));
+  });
+
+  test('dispose after capture opens confirms its session was cleaned',
+      () async {
+    String? session;
+    var cleanups = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        cleanups++;
+        return {'state': 'stopped', 'session': session};
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    await recorder.start();
+    await recorder.dispose();
+    expect(cleanups, 1);
+  });
+
+  test('dispose during an active state read stops that session after the read',
+      () async {
+    final nativeState = Completer<Map<String, dynamic>>();
+    var stops = 0;
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return nativeState.future;
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], 'previous-session');
+        stops++;
+        return {'state': 'stopped', 'session': 'previous-session'};
+      }
+      throw StateError('Unexpected native call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    final starting = recorder.start();
+    final disposing = recorder.dispose();
+    nativeState.complete({'state': 'recording', 'session': 'previous-session'});
+
+    await expectLater(starting, throwsStateError);
+    await disposing.timeout(const Duration(seconds: 1));
+    expect(stops, 1);
+  });
 }

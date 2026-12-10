@@ -52,6 +52,20 @@ void main() {
     );
   });
 
+  test('leaving zodiac retries an unconfirmed native cleanup', () async {
+    var attempts = 0;
+    when(() => AuthenticationModulesMock.securityAction.dispose())
+        .thenAnswer((_) async {
+      if (++attempts == 1) throw StateError('microphone still active');
+    });
+    await Future<void>.delayed(Duration.zero);
+
+    controller.dispose();
+    await Future<void>.delayed(Duration.zero);
+    await Future<void>.delayed(Duration.zero);
+    expect(attempts, 2);
+  });
+
   group(ZodiacPage, skip: true, () {
     testWidgets('should render the page', (tester) async {
       // arrange
