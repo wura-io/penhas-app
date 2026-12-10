@@ -20,7 +20,7 @@ class AudioPlayWidget extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 80,
+      constraints: const BoxConstraints(minHeight: 90),
       decoration: BoxDecoration(
         color: backgroundColor,
         border: Border(
@@ -72,13 +72,19 @@ class AudioPlayWidget extends StatelessWidget {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  // Recording date. Guarded against null because optimistic
-                  // upload tiles have no createdAt yet (force-unwrapping here is
-                  // what dropped the date in the background-upload refactor).
+                  if (audioPlay.audio.recordingNumber != null)
+                    Text(
+                      'Gravação ${audioPlay.audio.recordingNumber}',
+                      style: kTextStyleAudioDescription.copyWith(
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  // Pending uploads have no confirmed capture time yet.
                   if (audioPlay.audio.createdAt != null)
                     Text(
                       DateFormat.yMd('pt_BR')
-                          .format(audioPlay.audio.createdAt!),
+                          .add_Hm()
+                          .format(audioPlay.audio.createdAt!.toLocal()),
                       style: kTextStyleAudioTime,
                     ),
                   Text(
