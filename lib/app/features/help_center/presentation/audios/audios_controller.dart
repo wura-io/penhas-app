@@ -21,12 +21,36 @@ import '../../domain/states/audios_state.dart';
 
 part 'audios_controller.g.dart';
 
+class AudioDeleteRefreshFailure implements Exception {
+  AudioDeleteRefreshFailure([this.cause]);
+
+  final Object? cause;
+}
+
+class AudioDeleteFailure implements Exception {
+  AudioDeleteFailure(this.message);
+
+  final String message;
+}
+
+class AudioErrorNotice {
+  const AudioErrorNotice(this.message, {this.audio, this.fromDeletion = false});
+
+  final String message;
+  final AudioEntity? audio;
+  final bool fromDeletion;
+  String? get audioId => audio?.id;
+  bool get fromAudio => audio != null;
+}
+
 class AudiosController extends _AudiosControllerBase with _$AudiosController {
   AudiosController({
     required IAudiosRepository audiosRepository,
     required IAudioPlayServices audioPlayServices,
     required IAudioSyncManager audioSyncManager,
-  }) : super(audiosRepository, audioPlayServices, audioSyncManager);
+    Duration deleteRefreshTimeout = const Duration(seconds: 30),
+  }) : super(audiosRepository, audioPlayServices, audioSyncManager,
+            deleteRefreshTimeout);
 }
 
 abstract class _AudiosControllerBase with Store, MapFailureMessage {
@@ -34,13 +58,23 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     this._audiosRepository,
     this._audioPlayer,
     this._audioSyncManager,
+    this._deleteRefreshTimeout,
   );
 
   final IAudioPlayServices _audioPlayer;
   final IAudiosRepository _audiosRepository;
   final IAudioSyncManager _audioSyncManager;
+  final Duration _deleteRefreshTimeout;
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
+  int _loadVersion = 0;
+  Future<bool>? _latestReload;
+  Completer<void>? _superseded;
+  List<AudioPlayTileEntity> _lastPendingTiles = [];
+  bool _disposed = false;
+  bool _deleteRefreshPending = false;
+  bool _deleteReplacementStarted = false;
+  bool _listenerRefreshQueued = false;
 
   @observable
   ObservableFuture<Either<Failure, AudioModel>>? _fetchProgress;
@@ -50,6 +84,16 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @observable
   String? errorMessage = '';
+
+  @observable
+  AudioErrorNotice? lastError;
+
+  void publishError(String message,
+      {AudioEntity? audio, bool fromDeletion = false}) {
+    errorMessage = message;
+    lastError =
+        AudioErrorNotice(message, audio: audio, fromDeletion: fromDeletion);
+  }
 
   @observable
   AudiosState currentState = const AudiosState.initial();
@@ -89,26 +133,118 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
   @action
   Future<void> loadPage() async {
-    errorMessage = '';
-    _fetchProgress = ObservableFuture(_audiosRepository.fetch());
+    if (_disposed) return;
+    final version = _loadVersion + 1;
+    try {
+      _reloadPage();
+      await _awaitLatestReload();
+    } catch (_) {
+      if (!_disposed && version == _loadVersion) {
+        publishError('Não foi possível atualizar as gravações.');
+      }
+    }
+  }
 
-    final Either<Failure, AudioModel> response = await _fetchProgress!;
+  Future<bool> _reloadPage() {
+    if (_disposed) throw StateError('Audios controller was disposed');
+    final previous = _superseded;
+    _superseded = Completer<void>();
+    final version = ++_loadVersion;
+    final result = _latestReload = _loadForVersion(version);
+    previous?.complete();
+    return result;
+  }
 
-    response.fold(
-      (failure) => handleLoadPageError(failure),
-      (session) => handleLoadSession(session),
-    );
+  Future<bool> _awaitLatestReload() async {
+    final replaced = Object();
+    while (true) {
+      if (_disposed) return false;
+      final version = _loadVersion;
+      late final Object outcome;
+      try {
+        outcome = await Future.any<Object>([
+          _latestReload!.then<Object>((value) => value),
+          _superseded!.future.then<Object>((_) => replaced),
+        ]);
+      } catch (_) {
+        if (version != _loadVersion) continue;
+        rethrow;
+      }
+      if (version != _loadVersion) continue;
+      if (identical(outcome, replaced)) continue;
+      return outcome as bool;
+    }
+  }
+
+  Future<bool> _loadForVersion(int version) async {
+    try {
+      lastError = null;
+      errorMessage = '';
+      _fetchProgress = ObservableFuture(_audiosRepository.fetch());
+
+      final Either<Failure, AudioModel> response = await _fetchProgress!;
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
+      await response.fold(
+        (failure) => handleLoadPageError(failure, version),
+        (session) => handleLoadSession(session, version),
+      );
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
+      return response.isRight();
+    } catch (_) {
+      if (version != _loadVersion) {
+        if (_disposed) return false;
+        return _latestReload!;
+      }
+      rethrow;
+    }
   }
 
   @action
   Future<void> delete(AudioEntity audio) async {
+    lastError = null;
     errorMessage = '';
     _updateProgress = ObservableFuture(_audiosRepository.delete(audio));
 
     final Either<Failure, ValidField> response = await _updateProgress!;
-    response.fold(
-      (failure) => errorMessage = mapFailureMessage(failure),
-      (session) async => loadPage(),
+    await response.fold(
+      (failure) async {
+        final message = mapFailureMessage(failure);
+        publishError(message, fromDeletion: true);
+        throw AudioDeleteFailure(message);
+      },
+      (session) async {
+        _deleteRefreshPending = true;
+        try {
+          _reloadPage();
+          if (!await _awaitLatestReload().timeout(_deleteRefreshTimeout)) {
+            throw AudioDeleteRefreshFailure();
+          }
+        } catch (error) {
+          if (error is TimeoutException) {
+            final pending = _superseded;
+            _superseded = Completer<void>();
+            ++_loadVersion;
+            _latestReload = Future<bool>.value(false);
+            _fetchProgress = null;
+            pending?.complete();
+          }
+          if (error is AudioDeleteRefreshFailure) rethrow;
+          throw AudioDeleteRefreshFailure(error);
+        } finally {
+          _deleteRefreshPending = false;
+          _deleteReplacementStarted = false;
+          if (_listenerRefreshQueued) {
+            _listenerRefreshQueued = false;
+            if (!_disposed) _refreshFromListener();
+          }
+        }
+      },
     );
   }
 
@@ -116,7 +252,7 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
     _nativeSubscription ??= PenhasNativeAudio().events.listen((event) {
       if (['upload', 'chunkFinalized', 'signedUpload']
           .contains(event['type'])) {
-        loadPage();
+        _refreshFromListener();
       }
     });
     // Listen via the manager's broadcast re-emit — NOT FileDownloader().updates
@@ -129,13 +265,30 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
       if (update is TaskStatusUpdate) {
         if (update.status == TaskStatus.complete ||
             update.status == TaskStatus.failed) {
-          loadPage();
+          _refreshFromListener();
         }
       }
     });
   }
 
+  void _refreshFromListener() {
+    if (_deleteRefreshPending) {
+      if (!_deleteReplacementStarted) {
+        _deleteReplacementStarted = true;
+        unawaited(_reloadPage()
+            .then<void>((_) {}, onError: (Object _, StackTrace __) {}));
+      } else {
+        _listenerRefreshQueued = true;
+      }
+      return;
+    }
+    unawaited(loadPage());
+  }
+
   void dispose() {
+    _disposed = true;
+    ++_loadVersion;
+    if (!(_superseded?.isCompleted ?? true)) _superseded!.complete();
     _taskSubscription?.cancel();
     _nativeSubscription?.cancel();
     _audioPlayer.dispose();
@@ -143,12 +296,23 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 }
 
 extension _AudiosControllerBasePrivate on _AudiosControllerBase {
-  Future<void> handleLoadSession(AudioModel session) async {
+  Future<void> handleLoadSession(AudioModel session, int version) async {
     final List<AudioPlayTileEntity> audios =
         session.audioList.map((e) => buildTile(e)).toList();
 
-    final pending = await _audioSyncManager.pendingUploads();
+    final List<Map<String, String>> pending;
+    try {
+      pending = await _audioSyncManager.pendingUploads();
+    } catch (_) {
+      if (version == _loadVersion) {
+        currentState = AudiosState.loaded(
+            [..._lastPendingTiles, ...audios], session.message);
+      }
+      rethrow;
+    }
+    if (version != _loadVersion) return;
     final optimisticTiles = pending.map(buildPendingTile).toList();
+    _lastPendingTiles = optimisticTiles;
 
     currentState = AudiosState.loaded(
       [...optimisticTiles, ...audios],
@@ -156,25 +320,31 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
     );
   }
 
-  Future<void> handleLoadPageError(Failure failure) async {
+  Future<void> handleLoadPageError(Failure failure, int version) async {
     final message = mapFailureMessage(failure);
     final pending = await _audioSyncManager.pendingUploads();
+    if (version != _loadVersion) return;
+    final optimisticTiles = pending.map(buildPendingTile).toList();
+    _lastPendingTiles = optimisticTiles;
     if (pending.isNotEmpty) {
-      currentState =
-          AudiosState.loaded(pending.map(buildPendingTile).toList(), message);
+      currentState = AudiosState.loaded(optimisticTiles, message);
       return;
     }
     currentState = AudiosState.error(message);
   }
 
   Future<void> requestAudio(AudioEntity audio) async {
+    lastError = null;
     errorMessage = '';
+    void reportFailure(Failure failure) {
+      publishError(mapFailureMessage(failure), audio: audio);
+    }
 
     final bool isRequestRequired = !audio.canPlay && !audio.isRequested;
     if (isRequestRequired) {
       final request = await _audiosRepository.requestAccess(audio);
       request.fold(
-        (failure) => errorMessage = mapFailureMessage(failure),
+        reportFailure,
         (session) =>
             actionSheetState = AudioTileAction.notice(session.message!),
       );
@@ -184,7 +354,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
         onFinished: () => playingAudioState = const AudioPlaying.none(),
       );
       playingAudio.fold(
-        (failure) => errorMessage = mapFailureMessage(failure),
+        reportFailure,
         (r) => playingAudioState = AudioPlaying.playing(r),
       );
     }
@@ -253,7 +423,7 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
           await PenhasNativeAudio().retry();
           await loadPage();
         } catch (_) {
-          errorMessage = 'Não foi possível retomar o envio.';
+          publishError('Não foi possível retomar o envio.');
         }
       },
       uploadStatus: uploadStatus,

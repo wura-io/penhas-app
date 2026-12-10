@@ -72,6 +72,22 @@ mixin _$AudiosController on _AudiosControllerBase, Store {
     });
   }
 
+  late final _$lastErrorAtom =
+      Atom(name: '_AudiosControllerBase.lastError', context: context);
+
+  @override
+  AudioErrorNotice? get lastError {
+    _$lastErrorAtom.reportRead();
+    return super.lastError;
+  }
+
+  @override
+  set lastError(AudioErrorNotice? value) {
+    _$lastErrorAtom.reportWrite(value, super.lastError, () {
+      super.lastError = value;
+    });
+  }
+
   late final _$currentStateAtom =
       Atom(name: '_AudiosControllerBase.currentState', context: context);
 
@@ -156,6 +172,7 @@ mixin _$AudiosController on _AudiosControllerBase, Store {
   String toString() {
     return '''
 errorMessage: ${errorMessage},
+lastError: ${lastError},
 currentState: ${currentState},
 actionSheetState: ${actionSheetState},
 playingAudioState: ${playingAudioState},

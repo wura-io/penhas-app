@@ -40,12 +40,17 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   final GlobalKey<RefreshIndicatorState> _refreshIndicatorKey =
       GlobalKey<RefreshIndicatorState>();
+  final ValueNotifier<String?> _sheetErrorMessage = ValueNotifier(null);
+  final List<AudioErrorNotice> _queuedErrors = [];
 
   AudiosController get controller => widget.controller;
 
   PageProgressState _loadState = PageProgressState.initial;
   AudioEntity? _playingAudio;
   AudioEntity? _selectingAudioMenu;
+  bool _deleting = false;
+  bool get _isVisible =>
+      mounted && (ModalRoute.of(context)?.isCurrent ?? false);
 
   @override
   void initState() {
@@ -66,6 +71,20 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       _showActionSheet(),
       _showAudioPlayStatus()
     ];
+    if (_queuedErrors.isNotEmpty) _scheduleQueuedErrors();
+  }
+
+  void _scheduleQueuedErrors() {
+    WidgetsBinding.instance.addPostFrameCallback((_) => _flushQueuedErrors());
+    WidgetsBinding.instance.scheduleFrame();
+  }
+
+  void _flushQueuedErrors() {
+    if (!_isVisible || _selectingAudioMenu != null) return;
+    for (final error in _queuedErrors) {
+      showSnackBar(scaffoldKey: _scaffoldKey, message: error.message);
+    }
+    _queuedErrors.clear();
   }
 
   @override
@@ -74,38 +93,42 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       d();
     }
     controller.dispose();
+    _sheetErrorMessage.dispose();
     _playingAudio = null;
     super.dispose();
   }
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      key: _scaffoldKey,
-      appBar: AppBar(
-        elevation: 0.0,
-        title: const Text('Minhas gravações'),
-        actions: [
-          IconButton(
-            tooltip: 'Avisos de recuperação',
-            icon: const Icon(Icons.history),
-            onPressed: () => Navigator.of(context).push(MaterialPageRoute<void>(
-              builder: (_) => RecoveryHistoryPage(
-                load: () =>
-                    nativeRecoveryHistory(Modular.get<IApiServerConfigure>()),
-              ),
-            )),
-          ),
-        ],
-        backgroundColor: DesignSystemColors.ligthPurple,
-        foregroundColor: DesignSystemColors.white,
-      ),
-      body: PageProgressIndicator(
-        progressState: _loadState,
-        progressMessage: 'Carregando...',
-        child: SafeArea(
-          child: Observer(
-            builder: (context) => _buildBody(controller.currentState),
+    return ScaffoldMessenger(
+      child: Scaffold(
+        key: _scaffoldKey,
+        appBar: AppBar(
+          elevation: 0.0,
+          title: const Text('Minhas gravações'),
+          actions: [
+            IconButton(
+              tooltip: 'Avisos de recuperação',
+              icon: const Icon(Icons.history),
+              onPressed: () =>
+                  Navigator.of(context).push(MaterialPageRoute<void>(
+                builder: (_) => RecoveryHistoryPage(
+                  load: () =>
+                      nativeRecoveryHistory(Modular.get<IApiServerConfigure>()),
+                ),
+              )),
+            ),
+          ],
+          backgroundColor: DesignSystemColors.ligthPurple,
+          foregroundColor: DesignSystemColors.white,
+        ),
+        body: PageProgressIndicator(
+          progressState: _loadState,
+          progressMessage: 'Carregando...',
+          child: SafeArea(
+            child: Observer(
+              builder: (context) => _buildBody(controller.currentState),
+            ),
           ),
         ),
       ),
@@ -181,8 +204,22 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
   Widget _empty() => const SizedBox(width: 0.0, height: 0.0);
 
   ReactionDisposer _showErrorMessage() {
-    return reaction((_) => controller.errorMessage, (String? message) {
-      showSnackBar(scaffoldKey: _scaffoldKey, message: message);
+    return reaction((_) => controller.lastError, (AudioErrorNotice? error) {
+      if (error == null) return;
+      if (_selectingAudioMenu != null) {
+        if (error.fromAudio &&
+            (error.audioId != null &&
+                    error.audioId == _selectingAudioMenu?.id ||
+                identical(error.audio, _selectingAudioMenu))) {
+          _sheetErrorMessage.value = error.message;
+        } else {
+          _queuedErrors.add(error);
+        }
+        return;
+      }
+      if (!_isVisible && _deleting && error.fromDeletion) return;
+      _queuedErrors.add(error);
+      _scheduleQueuedErrors();
     });
   }
 
@@ -209,6 +246,12 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
         initial: () {},
         notice: (message) => _showActionNotice(message),
         actionSheet: (audio) {
+          final error = controller.lastError;
+          _sheetErrorMessage.value = error?.fromAudio == true &&
+                  (error?.audioId != null && error?.audioId == audio.id ||
+                      identical(error?.audio, audio))
+              ? error!.message
+              : null;
           setState(() {
             _selectingAudioMenu = audio;
           });
@@ -257,62 +300,136 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
     );
   }
 
+  Future<void> _confirmDelete(AudioEntity audio) async {
+    if (_deleting) return;
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title:
+            const Text('Apagar gravação?', style: kTextStyleAlertDialogTitle),
+        content: const Text(
+          'Deseja apagar este áudio? Ele deixará de aparecer em Minhas gravações.',
+          style: kTextStyleAlertDialogDescription,
+        ),
+        actions: [
+          PenhasButton.text(
+            child: const Text('Cancelar'),
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+          ),
+          PenhasButton.text(
+            child: const Text('Apagar'),
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+          ),
+        ],
+      ),
+    );
+    _scheduleQueuedErrors();
+    if (confirmed != true || !mounted || _deleting) return;
+    _deleting = true;
+    try {
+      await controller.delete(audio);
+      if (!_isVisible) return;
+      showSnackBar(
+        scaffoldKey: _scaffoldKey,
+        message: 'Esse áudio foi apagado',
+      );
+    } on AudioDeleteRefreshFailure {
+      if (_isVisible) {
+        showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Áudio apagado, mas não foi possível atualizar a lista.',
+        );
+      }
+    } catch (error) {
+      if (_isVisible && error is! AudioDeleteFailure) {
+        showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Não foi possível apagar o áudio. Tente novamente.',
+        );
+      }
+    } finally {
+      _deleting = false;
+    }
+  }
+
   Future<void> _actionSheet(AudioEntity audio) async {
     final BuildContext context = _scaffoldKey.currentContext!;
     await showModalBottomSheet(
       context: context,
       backgroundColor: Colors.transparent,
-      builder: (context) {
-        return Container(
-          padding: const EdgeInsets.only(top: 5),
-          decoration: const BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.only(
-              topLeft: Radius.circular(20),
-              topRight: Radius.circular(20),
-            ),
-          ),
-          height: 270,
-          child: Column(
-            children: <Widget>[
-              _buildDivider(),
-              Container(
-                padding: const EdgeInsets.all(16.0),
-                child: const Text(
-                  'Para solicitar o download do arquivo de áudio entrar em contato com PenhaS pelo chat ou email penhas@azmina.com.br',
-                  style: TextStyle(fontSize: 16.0),
+      builder: (context) => ValueListenableBuilder<String?>(
+          valueListenable: _sheetErrorMessage,
+          builder: (context, error, child) {
+            return Container(
+              padding: const EdgeInsets.only(top: 5),
+              decoration: const BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.only(
+                  topLeft: Radius.circular(20),
+                  topRight: Radius.circular(20),
                 ),
               ),
-              if (audio.id != null)
-                ListTile(
-                  leading: const Icon(Icons.ios_share),
-                  title: const Text('Exportar evidências'),
-                  onTap: () {
-                    Navigator.of(context).pop();
-                    Navigator.of(this.context).push(MaterialPageRoute<void>(
-                      builder: (_) => EvidenceExportPage(
-                        export: (origin) => EvidenceExportService(
-                          configuration: Modular.get<IApiServerConfigure>(),
-                        ).export(audio.id!, origin),
+              child: SafeArea(
+                top: false,
+                child: SingleChildScrollView(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: <Widget>[
+                      _buildDivider(),
+                      if (error?.isNotEmpty == true)
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 16, vertical: 8),
+                          child: Semantics(
+                              identifier: 'audio-options-error',
+                              liveRegion: true,
+                              child: Text(error!)),
+                        ),
+                      const Padding(
+                        padding: EdgeInsets.all(16),
+                        child: Text(
+                            'Para solicitar o download do áudio, entre em contato com o PenhaS pelo chat ou e-mail penhas@azmina.com.br.'),
                       ),
-                    ));
-                  },
+                      if (audio.id != null)
+                        ListTile(
+                          leading: const Icon(Icons.ios_share),
+                          title: const Text('Exportar evidências'),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            Navigator.of(this.context)
+                                .push(MaterialPageRoute<void>(
+                              builder: (_) => EvidenceExportPage(
+                                export: (origin) => EvidenceExportService(
+                                  configuration:
+                                      Modular.get<IApiServerConfigure>(),
+                                ).export(audio.id!, origin),
+                              ),
+                            ));
+                          },
+                        ),
+                      ListTile(
+                        leading: SvgPicture.asset(
+                          'assets/images/svg/tweet_action/tweet_action_delete.svg',
+                        ),
+                        title: const Text('Apagar'),
+                        onTap: () {
+                          Navigator.of(context).pop();
+                          _confirmDelete(audio);
+                        },
+                      ),
+                    ],
+                  ),
                 ),
-              ListTile(
-                leading: SvgPicture.asset(
-                  'assets/images/svg/tweet_action/tweet_action_delete.svg',
-                ),
-                title: const Text('Apagar'),
-                onTap: () {
-                  Navigator.of(context).pop();
-                  controller.delete(audio);
-                },
               ),
-            ],
-          ),
-        );
-      },
-    ).whenComplete(() => setState(() => _selectingAudioMenu = null));
+            );
+          }),
+    ).whenComplete(() {
+      if (!mounted) return;
+      setState(() => _selectingAudioMenu = null);
+      _sheetErrorMessage.value = null;
+      controller.actionSheetState = const AudioTileAction.initial();
+      _scheduleQueuedErrors();
+    });
   }
 
   double _fullWidth() {
