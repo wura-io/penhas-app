@@ -21,5 +21,8 @@ name: Start two new recordings offline across app restart
           timeout: 15000
       - tapOn:
           id: audio-stop
+      - assertVisible: "Minhas gravações"
+      - tapOn:
+          point: "7%,10%"
       - assertVisible:
           id: audio-start

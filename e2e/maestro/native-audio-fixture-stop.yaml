@@ -7,6 +7,9 @@ name: Finalize pending native recovery fixture
     timeout: 20000
 - tapOn:
     id: audio-stop
+- assertVisible: "Minhas gravações"
+- tapOn:
+    point: "7%,10%"
 - extendedWaitUntil:
     visible:
       id: audio-start

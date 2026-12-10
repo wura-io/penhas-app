@@ -4,6 +4,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:mobx/mobx.dart';
 
 import '../../../core/managers/local_store.dart';
+import '../../../shared/logger/log.dart';
 import '../../appstate/domain/entities/user_profile_entity.dart';
 import '../domain/entities/izodiac.dart';
 import '../domain/entities/zodiac_sign_aquarius.dart';
@@ -71,7 +72,17 @@ abstract class _ZodiacControllerBase with Store {
   @action
   void dispose() {
     _cancelDataSource();
-    _securityAction.dispose();
+    unawaited(() async {
+      const maxCleanupAttempts = 2;
+      for (var attempt = 0; attempt < maxCleanupAttempts; attempt++) {
+        try {
+          await _securityAction.dispose();
+          return;
+        } catch (error, stack) {
+          logError(error, stack);
+        }
+      }
+    }());
   }
 
   void _registerDataSource() {

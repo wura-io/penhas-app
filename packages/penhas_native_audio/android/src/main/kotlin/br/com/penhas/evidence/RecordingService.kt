@@ -7,10 +7,11 @@ import android.media.*
 import android.os.*
 import br.com.penhas.evidence.core.CaptureSession
 import br.com.penhas.evidence.core.SessionState
-import java.nio.ByteBuffer
-import java.nio.ByteOrder
+import br.com.penhas.evidence.core.appendCompletedRead
+import br.com.penhas.evidence.core.recordingFailureEvent
+import br.com.penhas.evidence.core.sameRecordingSession
+import br.com.penhas.evidence.core.stopSourceOnServiceDestruction
 import java.util.concurrent.Executors
-import kotlin.math.abs
 import kotlin.math.log10
 
 internal fun SessionState.channelState(): Map<String, Any> = mapOf(
@@ -26,18 +27,6 @@ internal fun terminalStopError(terminal: Map<String, Any>): String? =
 
 internal fun checkRecordingState(state: Int, stopping: Boolean) {
     if (!stopping) check(state == AudioRecord.RECORDSTATE_RECORDING) { "Microphone not recording" }
-}
-
-internal fun appendCompletedRead(capture: CaptureSession, samples: ShortArray, count: Int, stopping: Boolean): Int? {
-    if (count <= 0) {
-        if (stopping) return null
-        error("Microphone read failed ($count)")
-    }
-    val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
-    var peak = 0
-    for (i in 0 until count) { bytes.putShort(samples[i]); peak = maxOf(peak, abs(samples[i].toInt())) }
-    capture.append(bytes.array())
-    return peak
 }
 
 internal object NativeRuntime {
@@ -72,17 +61,20 @@ internal object NativeRuntime {
         if (event["type"] == "progress") state = event + ("type" to "state")
         main.post { listener?.invoke(event) }
     }
-    fun started(error: String? = null) { main.post { startReply?.invoke(error); startReply = null } }
+    fun started(error: String? = null) { main.post {
+        startReply?.invoke(error ?: if (stopRequested) "Recording stopped before microphone became ready" else null)
+        startReply = null
+    } }
     fun stopped(error: String? = null, terminal: Map<String, Any>? = null) {
         val pending = stopReplies.toList()
         stopReplies.clear()
         main.post { pending.forEach { it(error, terminal) } }
     }
     fun shouldConfirmStoredSession(expectedSession: String?): Boolean =
-        expectedSession != null && (!active || activeSession != expectedSession)
+        expectedSession != null && (!active || !sameRecordingSession(expectedSession, activeSession))
 
     fun requestStop(expectedSession: String?, source: String = "user", done: (String?, Map<String, Any>?) -> Unit) {
-        if (expectedSession != null && expectedSession != activeSession) {
+        if (expectedSession != null && !sameRecordingSession(expectedSession, activeSession)) {
             done("Recording session changed", null)
             return
         }
@@ -98,7 +90,7 @@ internal object NativeRuntime {
 
 class RecordingService : Service() {
     private var thread: Thread? = null
-    private var destroyed = false
+    @Volatile private var destroyed = false
     private var terminalState: Map<String, Any>? = null
     private val main = Handler(Looper.getMainLooper())
     private fun completeIfDestroyed() {
@@ -127,7 +119,7 @@ class RecordingService : Service() {
             else startForeground(7314, notification)
             thread = Thread({ capture(intent) }, "penhas-capture").also { it.start() }
         } catch (e: Exception) {
-            terminalState = mapOf("type" to "state", "state" to "failed", "message" to (e.message ?: "Start failed"))
+            terminalState = recordingFailureEvent(intent.getStringExtra("session"), e.message ?: "Start failed")
             NativeRuntime.started(e.message ?: "Start failed")
             stopSelf()
         }
@@ -206,11 +198,14 @@ class RecordingService : Service() {
                 if (capture.snapshot().state == "needs_user_action") break
                 continue
             }
-            val peak = appendCompletedRead(capture, samples, count, NativeRuntime.stopRequested) ?: break
+            val read = appendCompletedRead(capture, samples, count, NativeRuntime.stopRequested, first)
+            val peak = read.peak ?: break
             if (first) {
                 first = false
-                NativeRuntime.emit(capture.snapshot().channelState())
-                NativeRuntime.started()
+                if (read.confirmStart && !NativeRuntime.stopRequested) {
+                    NativeRuntime.emit(capture.snapshot().channelState())
+                    NativeRuntime.started()
+                }
             }
             emitProgress(capture, peak)
             if (NativeRuntime.stopRequested) break
@@ -299,7 +294,8 @@ class RecordingService : Service() {
             else if (explicitlyStopped && NativeRuntime.stopSource == "user") capture?.stop()
             else if (capture?.snapshot()?.state != "needs_user_action")
                 capture?.stop(source = "native_observation",
-                    reason = if (explicitlyStopped) "start_failed_cleanup" else "capture_ended_without_user_stop")
+                    reason = if (destroyed) "service_destroyed" else if (explicitlyStopped)
+                        "start_failed_cleanup" else "capture_ended_without_user_stop")
         } catch (e: Exception) { return e.message ?: "Finalization failed; original retained" }
         return failure
     }
@@ -307,7 +303,7 @@ class RecordingService : Service() {
     private fun publishTerminal(capture: CaptureSession?, failure: String?) {
         val snapshot = try { capture?.snapshot()?.channelState() } catch (_: Exception) { null }
         val terminal = if (failure == null) snapshot ?: mapOf("type" to "state", "state" to "stopped")
-            else (snapshot ?: mapOf("type" to "state", "state" to "failed")) + mapOf("message" to failure)
+            else (snapshot ?: recordingFailureEvent(NativeRuntime.activeSession, failure)) + mapOf("message" to failure)
         NativeRuntime.io.execute {
             try { UploadWorker.reconcile(this) }
             catch (e: Exception) { NativeRuntime.emit(mapOf("type" to "uploadError", "message" to (e.message ?: "Audit scheduling failed"))) }
@@ -322,6 +318,8 @@ class RecordingService : Service() {
     }
     override fun onDestroy() {
         destroyed = true
+        NativeRuntime.stopSource =
+            stopSourceOnServiceDestruction(NativeRuntime.stopRequested, NativeRuntime.stopSource)
         NativeRuntime.stopRequested = true
         completeIfDestroyed()
         super.onDestroy()

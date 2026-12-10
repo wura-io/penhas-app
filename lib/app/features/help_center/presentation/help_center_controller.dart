@@ -125,13 +125,8 @@ abstract class _HelpCenterControllerBase with Store, MapFailureMessage {
     await _audioServices.requestPermission().then(
           (value) => {
             value.maybeWhen(
-              granted: () => Modular.to
-                  .pushNamed('/mainboard/helpcenter/audioRecord')
-                  .then((value) {
-                if (value == true) {
-                  errorMessage = 'Gravação finalizada.';
-                }
-              }),
+              granted: () =>
+                  Modular.to.pushNamed('/mainboard/helpcenter/audioRecord'),
               orElse: () {},
             )
           },

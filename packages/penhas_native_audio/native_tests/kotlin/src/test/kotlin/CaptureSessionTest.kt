@@ -5,6 +5,55 @@ import java.nio.file.Files
 import java.util.UUID
 
 class CaptureSessionTest {
+    @Test fun emptyStartCleanupConfirmsFailedOnlyAfterTeardown() {
+        val root = Files.createTempDirectory("penhas-empty-cleanup").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val session = UUID.randomUUID().toString()
+            val capture = CaptureSession(store, "owner", session, 8000, 5, 30)
+            assertThrows(IllegalStateException::class.java) {
+                store.inactiveSession(session, "owner")
+            }
+            capture.stop(source = "native_observation", reason = "start_failed_cleanup")
+            assertEquals("failed", store.inactiveSession(session, "owner").state)
+            assertThrows(IllegalStateException::class.java) {
+                store.confirmedStopped(session, "owner")
+            }
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun inactiveFailedStartReconcilesOnlyItsOwnPersistedStartingState() {
+        val root = Files.createTempDirectory("penhas-failed-start").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val previous = UUID.randomUUID().toString()
+            val older = CaptureSession(store, "owner", previous, 8000, 5, 30)
+            older.append(byteArrayOf(1, 0))
+            older.interrupt("audio_route_changed")
+            val attempted = UUID.randomUUID().toString()
+            CaptureSession(store, "owner", attempted, 8000, 5, 30)
+            assertEquals("starting", store.session(attempted, "owner").state)
+
+            assertEquals("needs_user_action", store.reconcileInactiveStart(attempted, "owner").state)
+            assertEquals("interrupted", store.session(previous, "owner").state)
+            assertEquals("needs_user_action", store.inactiveSession(attempted, "owner").state)
+        } finally { root.deleteRecursively() }
+    }
+
+    @Test fun cleanupDuringFirstReadKeepsSamplesWithoutConfirmingStart() {
+        val root = Files.createTempDirectory("penhas-first-read").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val session = UUID.randomUUID().toString()
+            val capture = CaptureSession(store, "owner", session, 8000, 5, 30)
+            val read = appendCompletedRead(capture, shortArrayOf(42), 1, stopping = true, first = true)
+
+            assertEquals(42, read.peak)
+            assertFalse(read.confirmStart)
+            assertEquals(1, store.session(session, "owner").capturedFrames)
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun persistedStopIsNotConfirmedWhileSignedTransitionIsPending() {
         val root = Files.createTempDirectory("penhas-stop-confirmation").toFile()
         try {

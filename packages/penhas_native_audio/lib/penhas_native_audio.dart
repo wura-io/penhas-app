@@ -47,7 +47,8 @@ class PenhasNativeAudio {
         'maxSeconds': maxSeconds
       });
 
-  Future<void> stop() => _channel.invokeMethod('stop');
+  Future<void> stop({String? expectedSession}) => _channel.invokeMethod(
+      'stop', expectedSession == null ? null : {'session': expectedSession});
   Future<Map<String, dynamic>> stopConfirmed({required String session}) async =>
       Map<String, dynamic>.from(
           await _channel.invokeMapMethod('stop', {'session': session}) ?? {});

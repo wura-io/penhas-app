@@ -193,29 +193,15 @@ class NativeAudioRecordServices extends AudioPermissionServices
     } catch (error, stack) {
       var captureStopped = attemptedSession == null;
       if (attemptedSession != null) {
-        Future<void> cleanupAttempt() async {
+        try {
           final terminal =
-              await _native.cleanupStart(session: attemptedSession!);
-          captureStopped = terminal['session'] == attemptedSession &&
+              await _native.cleanupStart(session: attemptedSession);
+          captureStopped = (terminal['session'] as String?)?.toLowerCase() ==
+                  attemptedSession.toLowerCase() &&
               ['stopped', 'failed', 'interrupted', 'needs_user_action']
                   .contains(terminal['state']);
-        }
-
-        try {
-          final state = await _native.getState();
-          if (state['session'] != attemptedSession ||
-              !['recording', 'starting', 'paused', 'interrupted', 'resuming']
-                  .contains(state['state'])) {
-            captureStopped = true;
-          } else {
-            await cleanupAttempt();
-          }
         } catch (_) {
-          try {
-            await cleanupAttempt();
-          } catch (_) {
-            // Retain the session for a later explicit stop if finalization failed.
-          }
+          // Retain the session for a later explicit stop if cleanup failed.
         }
       }
       if (captureStopped) {
@@ -269,9 +255,10 @@ class NativeAudioRecordServices extends AudioPermissionServices
   @override
   Future<void> stop() async {
     final pendingStart = _startSessionReady;
-    final expectedSession = (await pendingStart?.future) ?? _activeSession;
+    final expectedSession =
+        pendingStart == null ? _activeSession : await pendingStart.future;
     if (expectedSession == null) {
-      throw StateError('Recording session is not available for finalization');
+      throw RecordingSessionUnavailableError();
     }
     final terminal = await _native.stopConfirmed(session: expectedSession);
     if (terminal['session'] != expectedSession ||
@@ -287,19 +274,23 @@ class NativeAudioRecordServices extends AudioPermissionServices
   @override
   Future<void> dispose() async {
     _disposed = true;
+    if (_activeSession == null && _starting != null) {
+      try {
+        await _starting;
+      } catch (_) {
+        // A failed start may still have left a session to clean up.
+      }
+    }
     final session = _activeSession;
     if (session != null) {
-      try {
-        await _native.stopConfirmed(session: session);
-        if (_activeSession == session) _activeSession = null;
-      } catch (_) {
-        final state = await _native.getState();
-        if (state['session'] == session &&
-            ['recording', 'starting', 'paused', 'interrupted', 'resuming']
-                .contains(state['state'])) {
-          rethrow;
-        }
+      final terminal = await _native.cleanupStart(session: session);
+      if ((terminal['session'] as String?)?.toLowerCase() !=
+              session.toLowerCase() ||
+          !['stopped', 'failed', 'interrupted', 'needs_user_action']
+              .contains(terminal['state'])) {
+        throw StateError('Recording cleanup was not confirmed');
       }
+      if (_activeSession == session) _activeSession = null;
     }
     await _subscription?.cancel();
     _subscription = null;
