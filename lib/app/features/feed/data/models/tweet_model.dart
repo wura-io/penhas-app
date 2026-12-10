@@ -1,5 +1,6 @@
 import '../../domain/entities/tweet_badge_entity.dart';
 import '../../domain/entities/tweet_entity.dart';
+import '../../domain/entities/tweet_media_url.dart';
 
 class TweetModel extends TweetEntity {
   TweetModel(
@@ -15,9 +16,18 @@ class TweetModel extends TweetEntity {
       required super.meta,
       super.parentId,
       required List<TweetModel> super.lastReply,
+      super.mediaUrls,
+      super.mediaIsComplete,
       required super.badges});
 
   factory TweetModel.fromJson(Map<String, dynamic> jsonData) {
+    final media = jsonData['media'];
+    final mediaUrls = (media is List ? media : const [])
+        .whereType<Map<String, dynamic>>()
+        .map((entry) => entry['sd'])
+        .whereType<String>()
+        .where((url) => parseSignedSdMediaUrl(url) != null)
+        .toList(growable: false);
     final meta = jsonData['meta'] as Map<String, dynamic>;
     final tweetMeta = TweetMeta(
       liked: meta['liked'] == 1,
@@ -48,6 +58,8 @@ class TweetModel extends TweetEntity {
       meta: tweetMeta,
       parentId: meta['parent_id'],
       lastReply: lastReply,
+      mediaUrls: mediaUrls,
+      mediaIsComplete: media is List && media.length == mediaUrls.length,
       badges: badges,
     );
   }

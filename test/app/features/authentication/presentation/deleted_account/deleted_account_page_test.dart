@@ -84,6 +84,26 @@ void main() {
       },
     );
 
+    testWidgets('failed session save offers a fresh sign-in', (tester) async {
+      when(() => AppModulesMock.userProfileRepository.reactivate(
+          token: any(named: 'token'))).thenSuccess((_) => const ValidField());
+      when(() => AppModulesMock.appConfiguration
+              .saveApiToken(token: any(named: 'token')))
+          .thenThrow(StateError('secure storage unavailable'));
+      when(() => AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+          .thenAnswer((_) async => null);
+      await theAppIsRunning(tester, DeletedAccountPage(controller: controller));
+
+      await iTapText(tester, text: 'Reativar Conta');
+      await tester.pumpAndSettle();
+      expect(find.text('Entrar novamente'), findsOneWidget);
+      verifyNever(
+          () => AppModulesMock.modularNavigator.pushReplacementNamed('/'));
+      await iTapText(tester, text: 'Entrar novamente');
+      verify(() => AppModulesMock.modularNavigator
+          .pushReplacementNamed('/authentication')).called(1);
+    });
+
     group('golden tests', () {
       screenshotTest(
         'looks as expected',

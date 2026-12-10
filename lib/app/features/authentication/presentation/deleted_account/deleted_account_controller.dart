@@ -37,6 +37,13 @@ abstract class _DeletedAccountControllerBase with Store, MapFailureMessage {
   @observable
   String? errorMessage = '';
 
+  bool get sessionSaveFailed =>
+      errorMessage == 'Não foi possível salvar a sessão. Entre novamente.';
+
+  void signInAgain() {
+    Modular.to.pushReplacementNamed('/authentication');
+  }
+
   @computed
   PageProgressState get progressState {
     return monitorProgress(_progress);
@@ -52,9 +59,15 @@ abstract class _DeletedAccountControllerBase with Store, MapFailureMessage {
 
     final Either<Failure, ValidField> result = await _progress!;
 
-    result.fold(
-      (failure) => handleError(failure),
-      (session) => handleSession(session),
+    await result.fold<Future<void>>(
+      (failure) async => handleError(failure),
+      (session) async {
+        try {
+          await handleSession(session);
+        } catch (_) {
+          errorMessage = 'Não foi possível salvar a sessão. Entre novamente.';
+        }
+      },
     );
   }
 }

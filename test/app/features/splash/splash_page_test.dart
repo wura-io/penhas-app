@@ -1,3 +1,4 @@
+import 'package:dartz/dartz.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:penhas/app/core/data/authorization_status.dart';
@@ -42,6 +43,96 @@ void main() {
       );
 
       group('in authenticated states', () {
+        test('local transition during check rechecks anonymous session',
+            () async {
+          var status = AuthorizationStatus.authenticated;
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => status);
+          when(() => AppModulesMock.appStateUseCase.check())
+              .thenAnswer((_) async {
+            status = AuthorizationStatus.anonymous;
+            return left(SessionTransitionFailure());
+          });
+          when(() => AppModulesMock.userProfileStore.retrieve())
+              .thenAnswer((_) async => FakeUserProfileEntity());
+          when(() =>
+                  AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+              .thenAnswer((_) async => null);
+          when(() => AppModulesMock.modularNavigator.pushReplacementNamed(any(),
+                  arguments: any(named: 'arguments')))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          verify(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication')).called(1);
+          verifyNever(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/mainboard', arguments: {'page': 'feed'}));
+        });
+
+        test('server failure returned after logout cannot open the mainboard',
+            () async {
+          var status = AuthorizationStatus.authenticated;
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => status);
+          when(() => AppModulesMock.appStateUseCase.check())
+              .thenAnswer((_) async {
+            status = AuthorizationStatus.anonymous;
+            return left(ServerFailure());
+          });
+          when(() =>
+                  AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+              .thenAnswer((_) async => null);
+          when(() => AppModulesMock.modularNavigator.pushReplacementNamed(any(),
+                  arguments: any(named: 'arguments')))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          verify(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication')).called(1);
+          verifyNever(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/mainboard', arguments: {'page': 'feed'}));
+        });
+
+        test('local transition during check retries the current login',
+            () async {
+          var checks = 0;
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => AuthorizationStatus.authenticated);
+          when(() => AppModulesMock.appStateUseCase.check()).thenAnswer(
+              (_) async => ++checks == 1
+                  ? left(SessionTransitionFailure())
+                  : right(FakeAppStateEntity()));
+          when(() => AppModulesMock.userProfileStore.retrieve())
+              .thenAnswer((_) async => FakeUserProfileEntity());
+          when(() => AppModulesMock.modularNavigator.pushReplacementNamed(any(),
+                  arguments: any(named: 'arguments')))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          expect(checks, 2);
+          verifyNever(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication'));
+        });
+
+        test('two invalidated checks cannot leave splash stranded', () async {
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => AuthorizationStatus.authenticated);
+          when(() => AppModulesMock.appStateUseCase.check())
+              .thenAnswer((_) async => left(SessionTransitionFailure()));
+          when(() =>
+                  AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          verify(() => AppModulesMock.appStateUseCase.check()).called(2);
+          verify(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication')).called(1);
+        });
+
         testWidgets(
           'with ServerSideSessionFailed forward to `authentication`',
           (tester) async {

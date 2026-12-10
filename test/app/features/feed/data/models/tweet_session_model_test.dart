@@ -11,6 +11,52 @@ void main() {
   setUp(() {});
 
   group('TweetSessionModel', () {
+    test('reads signed SD media and retains it after a like update', () async {
+      final json = await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+      final post =
+          (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+      const imageUrl =
+          'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed';
+      post['media'] = [
+        {'sd': imageUrl, 'hd': 'https://api.penhas.com.br/hd'},
+        {'hd': 'https://api.penhas.com.br/another'},
+        {'sd': ''},
+      ];
+      final tweet = TweetModel.fromJson(post);
+
+      expect(tweet.mediaUrls, [imageUrl]);
+      expect(tweet.copyWith(totalLikes: 1).mediaUrls, [imageUrl]);
+    });
+
+    test('ignores malformed optional media on posts and replies', () async {
+      final json = await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+      final post =
+          (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+      post['media'] = {'sd': 'invalid format'};
+      post['last_reply'] = Map<String, dynamic>.from(post)
+        ..['media'] = 'not a list'
+        ..['last_reply'] = null;
+
+      final tweet = TweetModel.fromJson(post);
+      expect(tweet.mediaUrls, isEmpty);
+      expect(tweet.lastReply.single.mediaUrls, isEmpty);
+    });
+
+    test('media URLs cannot be changed through a previous or copied post',
+        () async {
+      final json = await JsonUtil.getJson(from: 'feed/retrieve_response.json');
+      final post =
+          (json['tweets'] as List<dynamic>).first as Map<String, dynamic>;
+      post['media'] = [
+        {'sd': 'https://api.penhas.com.br/media-download/?m=1&q=sd&h=a'}
+      ];
+      final tweet = TweetModel.fromJson(post);
+      final copy = tweet.copyWith(totalLikes: 1);
+
+      expect(() => copy.mediaUrls[0] = 'replaced', throwsUnsupportedError);
+      expect(tweet.mediaUrls, copy.mediaUrls);
+    });
+
     test('tweets should be a subclass of TweetSessionEntity', () async {
       // arrange
       tweetSessionMondel = const TweetSessionModel(

@@ -25,11 +25,15 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, TweetEntity>> create({
     required TweetCreateRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final bodyContent = Uri.encodeComponent(option.message);
       final result = await _apiProvider
-          .post(path: '/me/tweets', body: 'content=$bodyContent')
+          .post(
+              path: '/me/tweets',
+              body: 'content=$bodyContent',
+              expectedToken: expectedToken)
           .then((value) => jsonDecode(value))
           .then((value) => TweetModel.fromJson(value));
 
@@ -43,11 +47,15 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, TweetSessionEntity>> current({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final Map<String, String> queryParameters = {'id': option.tweetId};
       final result = await _apiProvider
-          .get(path: '/timeline', parameters: queryParameters)
+          .get(
+              path: '/timeline',
+              parameters: queryParameters,
+              expectedToken: expectedToken)
           .then((value) => jsonDecode(value))
           .then((value) => TweetSessionModel.fromJson(value));
 
@@ -61,10 +69,14 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, ValidField>> delete({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final result = await _apiProvider
-          .delete(path: '/me/tweets', parameters: {'id': option.tweetId})
+          .delete(
+              path: '/me/tweets',
+              parameters: {'id': option.tweetId},
+              expectedToken: expectedToken)
           .then((value) => jsonDecode(value))
           .then((value) => ValidField.fromJson(value));
       return right(result);
@@ -77,6 +89,7 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, TweetSessionEntity>> fetch({
     required TweetRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final Map<String, String?> queryParameters = {
@@ -92,7 +105,10 @@ class TweetRepository implements ITweetRepository {
       };
 
       final result = await _apiProvider
-          .get(path: '/timeline', parameters: queryParameters)
+          .get(
+              path: '/timeline',
+              parameters: queryParameters,
+              expectedToken: expectedToken)
           .then((value) => jsonDecode(value))
           .then((value) => TweetSessionModel.fromJson(value));
 
@@ -106,12 +122,14 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, TweetEntity>> like({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final result = await _apiProvider
           .post(
             path: '/timeline/${option.tweetId}/like',
             parameters: {'remove': option.dislike ? '1' : null},
+            expectedToken: expectedToken,
           )
           .then((value) => jsonDecode(value))
           .then((value) => TweetModel.fromJson(value['tweet']));
@@ -125,6 +143,7 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, TweetEntity>> reply({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final bodyContent = Uri.encodeComponent(option.message);
@@ -132,6 +151,7 @@ class TweetRepository implements ITweetRepository {
           .post(
             path: '/timeline/${option.tweetId}/comment',
             body: 'content=$bodyContent',
+            expectedToken: expectedToken,
           )
           .then((value) => jsonDecode(value))
           .then((value) => TweetModel.fromJson(value));
@@ -146,6 +166,7 @@ class TweetRepository implements ITweetRepository {
   @override
   Future<Either<Failure, ValidField>> report({
     required TweetEngageRequestOption option,
+    String? expectedToken,
   }) async {
     try {
       final bodyContent = Uri.encodeComponent(option.message);
@@ -153,6 +174,7 @@ class TweetRepository implements ITweetRepository {
           .post(
             path: '/timeline/${option.tweetId}/report',
             body: 'reason=$bodyContent',
+            expectedToken: expectedToken,
           )
           .then((value) => jsonDecode(value))
           .then((value) => ValidField.fromJson(value));

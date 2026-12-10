@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:developer';
 
 import 'package:flutter_background_service/flutter_background_service.dart';
@@ -15,6 +16,9 @@ class BackgroundTaskManager extends IBackgroundTaskManager {
 
   final FlutterBackgroundService _service;
   final IBackgroundTaskRegistry _registry;
+  final _activeTasks = <Future<void>>{};
+  final _pendingStarts = <Future<void>>{};
+  bool _quiescing = false;
 
   static IBackgroundTaskManager? _instance;
 
@@ -44,16 +48,16 @@ class BackgroundTaskManager extends IBackgroundTaskManager {
 
   static Future<bool> _onIosBackground(ServiceInstance service) async {
     log('iOS Background Task Running');
-    service.on('stopService').listen((event) {
-      service.stopSelf();
-    });
+    service
+        .on('stopService')
+        .listen((event) => unawaited(_stopAfterQuiescing(service, event)));
     return true;
   }
 
   static void _onBackgroundServiceStart(ServiceInstance service) async {
-    service.on('stopService').listen((event) {
-      service.stopSelf();
-    });
+    service
+        .on('stopService')
+        .listen((event) => unawaited(_stopAfterQuiescing(service, event)));
     if (service is AndroidServiceInstance) {
       service.setAsForegroundService();
 
@@ -64,37 +68,56 @@ class BackgroundTaskManager extends IBackgroundTaskManager {
     }
 
     log('Background service started');
+  }
 
-    service.on('stopService').listen((event) {
-      log('Stopping background service...');
-      service.stopSelf();
-    });
+  static Future<void> _stopAfterQuiescing(
+      ServiceInstance service, Map<String, dynamic>? event) async {
+    final manager = BackgroundTaskManager.instance;
+    await manager.quiesce();
+    service.invoke('stopServiceAck', event);
+    await service.stopSelf();
   }
 
   @override
   void schedule(String taskName) {
+    if (_quiescing) return;
     log('Scheduling task: $taskName');
 
-    _service.startService().then((_) {
-      _service.invoke(taskName);
+    final start = _service.startService().then<void>((_) {
+      if (!_quiescing) _service.invoke(taskName);
     }).catchError((e, stack) {
       logError('Error starting service: $e', stack);
     });
+    _pendingStarts.add(start);
+    unawaited(start.whenComplete(() => _pendingStarts.remove(start)));
   }
 
   @override
   void runPendingTasks() {
-    _service.on('executeTask').listen((event) async {
+    _service.on('executeTask').listen((event) {
       final taskName = event?['taskName'] as String?;
-      if (taskName != null) {
-        try {
+      if (taskName != null && !_quiescing) {
+        final work = Future<void>.sync(() async {
           log('Executing task: $taskName');
           await _runTaskByName(taskName);
-        } catch (e, stack) {
+        }).catchError((Object e, StackTrace stack) {
           logError('Task execution error: $e', stack);
-        }
+        });
+        _activeTasks.add(work);
+        unawaited(work.whenComplete(() => _activeTasks.remove(work)));
       }
     });
+  }
+
+  @override
+  Future<void> quiesce() async {
+    _quiescing = true;
+    await Future.wait([..._pendingStarts, ..._activeTasks]);
+  }
+
+  @override
+  void resume() {
+    _quiescing = false;
   }
 
   Future<void> _runTaskByName(String taskName) async {

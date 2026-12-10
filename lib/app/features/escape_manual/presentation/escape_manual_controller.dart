@@ -6,9 +6,11 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:mobx/mobx.dart';
 import 'package:url_launcher/url_launcher_string.dart';
 
+import '../../../core/data/authorization_status.dart';
 import '../../../core/error/failures.dart';
 import '../../../core/extension/either.dart';
 import '../../../core/extension/mobx.dart';
+import '../../../core/managers/app_configuration.dart';
 import '../../../core/managers/background_task_manager.dart';
 import '../../../shared/logger/log.dart';
 import '../../appstate/domain/entities/app_state_entity.dart';
@@ -37,11 +39,13 @@ abstract class EscapeManualControllerBase with Store, MapFailureMessage {
     required UpdateEscapeManualTaskUseCase updateTask,
     required DeleteEscapeManualTaskUseCase deleteTask,
     required IBackgroundTaskManager backgroundTaskManager,
+    IAppConfiguration? appConfiguration,
   })  : _getEscapeManual = getEscapeManual,
         _startEscapeManual = startEscapeManual,
         _updateTask = updateTask,
         _deleteTask = deleteTask,
-        _backgroundTaskManager = backgroundTaskManager;
+        _backgroundTaskManager = backgroundTaskManager,
+        _appConfiguration = appConfiguration;
 
   @observable
   EscapeManualState state = const EscapeManualState.initial();
@@ -57,6 +61,9 @@ abstract class EscapeManualControllerBase with Store, MapFailureMessage {
   final UpdateEscapeManualTaskUseCase _updateTask;
   final DeleteEscapeManualTaskUseCase _deleteTask;
   final IBackgroundTaskManager _backgroundTaskManager;
+  final IAppConfiguration? _appConfiguration;
+  bool _disposed = false;
+  int _loadVersion = 0;
 
   @observable
   ObservableFuture? _pageProgress;
@@ -80,12 +87,14 @@ abstract class EscapeManualControllerBase with Store, MapFailureMessage {
 
   @action
   Future<void> load() async {
+    if (_disposed) return;
     _lastFetchTime = DateTime.now();
     if (progressState == PageProgressState.loading ||
         _loadProgress.state == PageProgressState.loading) {
       return;
     }
 
+    final version = ++_loadVersion;
     subscription?.cancel();
 
     _loadProgress = ObservableStream(
@@ -96,10 +105,38 @@ abstract class EscapeManualControllerBase with Store, MapFailureMessage {
     _pageProgress = _loadProgress?.first;
 
     subscription = _loadProgress?.listen(
-      (el) => state = _handleLoadSuccess(el),
-      onError: (e) => state = _handleLoadFailure(e),
+      (el) {
+        if (!_disposed && version == _loadVersion) {
+          state = _handleLoadSuccess(el);
+        }
+      },
+      onError: (Object error) {
+        if (_disposed || version != _loadVersion) return;
+        if (error is SessionTransitionFailure) {
+          state = const EscapeManualState.initial();
+          unawaited(_reloadAfterTransition(version));
+        } else {
+          state = _handleLoadFailure(error as Failure);
+        }
+      },
       cancelOnError: true,
     );
+  }
+
+  Future<void> _reloadAfterTransition(int version) async {
+    final configuration = _appConfiguration;
+    if (configuration is! AppConfiguration) return;
+    try {
+      await configuration.waitForSessionTransition();
+      if (_disposed || version != _loadVersion) return;
+      if (await configuration.authorizationStatus !=
+          AuthorizationStatus.authenticated) {
+        return;
+      }
+      if (!_disposed && version == _loadVersion) await load();
+    } catch (error, stack) {
+      logError(error, stack);
+    }
   }
 
   @action
@@ -162,6 +199,8 @@ abstract class EscapeManualControllerBase with Store, MapFailureMessage {
       );
 
   Future<void> dispose() async {
+    _disposed = true;
+    ++_loadVersion;
     await subscription?.cancel();
     _loadProgress?.close();
     subscription = null;

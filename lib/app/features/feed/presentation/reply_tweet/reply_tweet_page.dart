@@ -108,6 +108,7 @@ class _ReplyTweetPageState extends State<ReplyTweetPage> with SnackBarHandler {
                                 TweetBody(
                                   content: _controller.tweet!.content,
                                   badges: _controller.tweet!.badges,
+                                  mediaUrls: _controller.tweet!.mediaUrls,
                                 ),
                               ],
                             ),

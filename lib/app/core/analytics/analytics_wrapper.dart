@@ -16,4 +16,6 @@ class AnalyticsWrapper {
       );
     }
   }
+
+  Future<void> clearAccountProperties() => _analytics.resetAnalyticsData();
 }

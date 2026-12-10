@@ -39,6 +39,15 @@ void main() {
             .called(1);
       },
     );
+
+    test('clearing account properties resets stored analytics identity',
+        () async {
+      when(() => analytics.resetAnalyticsData()).thenAnswer((_) async {});
+
+      await sut.clearAccountProperties();
+
+      verify(() => analytics.resetAnalyticsData()).called(1);
+    });
   });
 }
 

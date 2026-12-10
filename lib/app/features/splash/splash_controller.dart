@@ -45,11 +45,40 @@ abstract class _SplashControllerBase with Store {
   }
 
   Future<void> _validateAppStates() async {
-    final appState = await _appStateUseCase.check();
-    appState.fold(
-      (failure) => _handleFailure(failure),
-      (state) => _handleAppStates(state),
-    );
+    final configuration = _appConfiguration;
+    for (var attempt = 0; attempt < 2; attempt++) {
+      final revision = configuration is ISessionRevision
+          ? (configuration as ISessionRevision).sessionRevision
+          : null;
+      final appState = await _appStateUseCase.check();
+      final canceled = appState.fold(
+          (failure) => failure is SessionTransitionFailure, (_) => false);
+      if (canceled ||
+          (revision != null &&
+              (configuration as ISessionRevision).sessionRevision !=
+                  revision)) {
+        if (configuration is AppConfiguration) {
+          await configuration.waitForSessionTransition();
+        }
+        if (await configuration.authorizationStatus ==
+            AuthorizationStatus.anonymous) {
+          _forwardToAuthentication();
+          return;
+        }
+        continue;
+      }
+      if (await configuration.authorizationStatus ==
+          AuthorizationStatus.anonymous) {
+        _forwardToAuthentication();
+        return;
+      }
+      appState.fold(
+        (failure) => _handleFailure(failure),
+        (state) => _handleAppStates(state),
+      );
+      return;
+    }
+    _forwardToAuthentication();
   }
 
   Future<void> _forwardToAuthenticated() async {
