@@ -54,6 +54,7 @@ class EncryptedEvidenceTest {
             locked.recover()
             assertEquals("inaccessible", locked.evidence(id).status)
             assertEquals("needs_user_action", locked.session(session, "a").state)
+            assertThrows(IllegalStateException::class.java) { locked.confirmedStopped(session, "a") }
             assertEquals("encrypted_audio_inaccessible", locked.warningHistory("a").single()["reason"])
             assertTrue(locked.warningHistory("b").isEmpty())
             assertTrue(locked.list("b").isEmpty())

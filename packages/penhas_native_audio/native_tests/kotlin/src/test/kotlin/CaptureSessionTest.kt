@@ -5,6 +5,31 @@ import java.nio.file.Files
 import java.util.UUID
 
 class CaptureSessionTest {
+    @Test fun persistedStopIsNotConfirmedWhileSignedTransitionIsPending() {
+        val root = Files.createTempDirectory("penhas-stop-confirmation").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val session = UUID.randomUUID().toString()
+            val capture = CaptureSession(store, "owner", session, 8000, 5, 30)
+            capture.append(byteArrayOf(1, 0))
+            capture.stop()
+            assertEquals("stopped", store.confirmedStopped(session, "owner").state)
+
+            java.io.File(root, "session-$session.transition").writeText("uncertain")
+            assertThrows(IllegalStateException::class.java) {
+                store.confirmedStopped(session, "owner")
+            }
+            assertThrows(IllegalStateException::class.java) {
+                store.inactiveSession(session, "owner")
+            }
+            store.recover()
+            assertEquals("needs_user_action", store.session(session, "owner").state)
+            assertThrows(IllegalStateException::class.java) {
+                store.confirmedStopped(session, "owner")
+            }
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun warningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() {
         val root = Files.createTempDirectory("penhas-history").toFile()
         try {
@@ -349,6 +374,23 @@ class CaptureSessionTest {
         } finally { root.deleteRecursively() }
     }
 
+    @Test fun interruptedCleanupDoesNotForgeAnExplicitUserStop() {
+        val root = Files.createTempDirectory("penhas-interrupted-cleanup").toFile()
+        try {
+            val store = EvidenceStore(root)
+            val id = UUID.randomUUID().toString()
+            val capture = CaptureSession(store, "owner", id, 8000, 5, 10)
+            capture.append(byteArrayOf(1, 0))
+            capture.interrupt("microphone_silenced")
+
+            val inactive = store.inactiveSession(id, "owner")
+
+            assertEquals("interrupted", inactive.state)
+            assertEquals(listOf("start", "interruption_begin"), inactive.events.map { it.type })
+            assertTrue(inactive.events.none { it.type == "stop" && it.source == "user" })
+        } finally { root.deleteRecursively() }
+    }
+
     @Test fun permittedResumeWaitsForSamplesAndPreservesSegmentOrderAndGap() {
         val root = Files.createTempDirectory("penhas-resume").toFile()
         try {
@@ -474,6 +516,7 @@ class CaptureSessionTest {
             val store = EvidenceStore(root)
             val capture = CaptureSession(store, "a", UUID.randomUUID().toString(), 8000, 1, 2)
             capture.append(byteArrayOf(1, 0, 2, 0)); capture.stop(); capture.stop()
+            assertEquals("user", capture.snapshot().events.last().source)
             capture.append(byteArrayOf(3, 0))
             val record = store.list("a").single()
             assertArrayEquals(byteArrayOf(1, 0, 2, 0), store.read(record.id).drop(44).toByteArray())
@@ -489,6 +532,8 @@ class CaptureSessionTest {
             capture.append(samples)
             assertTrue(capture.stopped)
             capture.stop()
+            assertEquals("native_observation", capture.snapshot().events.last().source)
+            assertEquals("max_duration_reached", capture.snapshot().events.last().reason)
             val records = store.list("a")
             assertEquals(listOf(1, 2), records.map { it.sequence })
             val recorded = records.flatMap { store.read(it.id).drop(44) }.toByteArray()

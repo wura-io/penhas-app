@@ -39,7 +39,6 @@ void main() {
     when(() => controller.audioActivity).thenAnswer((_) => events.stream);
     when(() => controller.startAudioRecord()).thenAnswer((_) async {});
     when(() => controller.stopAudioRecord()).thenAnswer((_) async {});
-    when(() => controller.supportsPause).thenReturn(false);
     await tester.pumpWidget(MaterialApp(
       builder: (context, child) => MediaQuery(
         data: MediaQuery.of(context)
@@ -63,7 +62,7 @@ void main() {
     expect(tester.getTopLeft(stop).dy, greaterThanOrEqualTo(0));
     expect(tester.getBottomRight(stop).dy, lessThanOrEqualTo(720));
     expect(find.text('Gravação interrompida'), findsOneWidget);
-    expect(find.text('2 lacunas na gravação'), findsOneWidget);
+    expect(find.text('2 lacunas na gravação'), findsNothing);
     final circle = tester.getRect(find.byType(Ink));
     expect(circle.width, circle.height);
     expect(tester.getSemantics(stop).rect.size, circle.size);
@@ -84,14 +83,14 @@ void main() {
     verify(() => controller.stopAudioRecord()).called(1);
   });
 
-  testWidgets('stopped control invokes the close action', (tester) async {
+  testWidgets('stopped event starts finalization without another tap',
+      (tester) async {
     final events = StreamController<AudioActivity>.broadcast();
     addTearDown(events.close);
     final controller = _Controller();
     when(() => controller.audioActivity).thenAnswer((_) => events.stream);
     when(() => controller.startAudioRecord()).thenAnswer((_) async {});
     when(() => controller.stopAudioRecord()).thenAnswer((_) async {});
-    when(() => controller.supportsPause).thenReturn(false);
     await tester
         .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
     await tester.pump();
@@ -103,20 +102,13 @@ void main() {
     events.add(AudioActivity('00:05:50', 0, status: 'stopped'));
     await tester.pump();
     await tester.pump();
-    expect(find.bySemanticsIdentifier('audio-state-stopped'), findsOneWidget);
-    expect(find.byIcon(Icons.mic), findsOneWidget);
     expect(
-        tester.getSemantics(find.bySemanticsIdentifier('audio-stop')),
-        matchesSemantics(
-            identifier: 'audio-stop',
-            label: 'Fechar gravação',
-            isButton: true,
-            hasTapAction: true));
-    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+        find.bySemanticsIdentifier('audio-state-finalizing'), findsOneWidget);
+    expect(find.byIcon(Icons.mic), findsOneWidget);
     verify(() => controller.stopAudioRecord()).called(1);
   });
 
-  testWidgets('stopped control closes the actual recording route',
+  testWidgets('stopped event closes the actual recording route',
       (tester) async {
     final events = StreamController<AudioActivity>.broadcast();
     addTearDown(events.close);
@@ -139,11 +131,6 @@ void main() {
     events.add(AudioActivity('00:05:50', 0, status: 'recording'));
     await tester.pump();
     events.add(AudioActivity('00:05:50', 0, status: 'stopped'));
-    await tester.pump();
-    await tester.pump();
-    expect(find.bySemanticsIdentifier('audio-state-stopped'), findsOneWidget);
-
-    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
     await tester.pumpAndSettle();
     expect(find.text('Início'), findsOneWidget);
     expect(find.byType(AudioRecordPage), findsNothing);

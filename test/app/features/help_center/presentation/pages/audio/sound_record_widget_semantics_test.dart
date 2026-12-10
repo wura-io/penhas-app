@@ -4,7 +4,6 @@ import 'package:penhas/app/core/managers/audio_record_services.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/audio_record_controls.dart';
 import 'package:penhas/app/features/help_center/presentation/pages/audio/sound_record_widget.dart';
 import 'package:penhas/app/shared/design_system/colors.dart';
-import 'package:penhas/app/shared/utils/date_time_format.dart';
 
 /// The Maestro flows in `e2e/maestro/` select these identifiers, so each one
 /// must reach the platform semantics tree as its own node. A merged subtree
@@ -289,14 +288,14 @@ void main() {
         tester.getSemantics(find.bySemanticsIdentifier('audio-state-paused')),
         matchesSemantics(
             identifier: 'audio-state-paused',
-            label: 'Gravação pausada',
+            label: 'Gravação interrompida. Pare e inicie uma nova gravação.',
             isLiveRegion: true));
     expect(find.bySemanticsIdentifier('audio-state-recording'), findsNothing);
 
     handle.dispose();
   });
 
-  testWidgets('exposes pause and gap controls as their own nodes',
+  testWidgets('does not expose pause or raw gap details to accessibility',
       (tester) async {
     final handle = tester.ensureSemantics();
     await tester.pumpWidget(MaterialApp(
@@ -309,33 +308,13 @@ void main() {
                 end: '2026-01-01T10:00:03Z',
                 bounds: 'estimated'),
           ]),
-          onPause: () {},
-          onResume: () {},
         ),
       ),
     ));
 
-    // One tappable node carries the identifier and the label, so the flows
-    // tap the control itself and not a neighbouring text block.
-    expect(
-        tester.getSemantics(find.bySemanticsIdentifier('audio-pause')),
-        matchesSemantics(
-            identifier: 'audio-pause',
-            label: 'Pausar gravação',
-            isButton: true,
-            hasEnabledState: true,
-            isEnabled: true,
-            hasTapAction: true));
-    expect(find.text('Pausar gravação'), findsOneWidget);
-    expect(
-        tester.getSemantics(find.bySemanticsIdentifier('audio-gap-1')),
-        matchesSemantics(
-            identifier: 'audio-gap-1',
-            // One node holds the whole gap block, with the instants in the
-            // device time zone.
-            label: 'Lacuna 1 — limites estimados\n'
-                'Início declarado: ${formatDeclaredInstant('2026-01-01T10:00:00Z')}\n'
-                'Fim declarado: ${formatDeclaredInstant('2026-01-01T10:00:03Z')}'));
+    expect(find.bySemanticsIdentifier('audio-pause'), findsNothing);
+    expect(find.bySemanticsIdentifier('audio-resume'), findsNothing);
+    expect(find.bySemanticsIdentifier('audio-gap-1'), findsNothing);
 
     handle.dispose();
   });
