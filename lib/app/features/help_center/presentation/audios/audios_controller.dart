@@ -65,6 +65,14 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
   final IAudiosRepository _audiosRepository;
   final IAudioSyncManager _audioSyncManager;
   final Duration _deleteRefreshTimeout;
+  AudioEntity? _pausedAudio;
+  bool _playbackFinished = false;
+  bool _playbackBusy = false;
+  bool _loadingReplacement = false;
+  int _playbackRequest = 0;
+  int _sourceVersion = 0;
+  final _pendingAccess = <String>{};
+  final _requestedAccess = <String>{};
   StreamSubscription<TaskUpdate>? _taskSubscription;
   StreamSubscription<Map<String, dynamic>>? _nativeSubscription;
   int _loadVersion = 0;
@@ -297,20 +305,24 @@ abstract class _AudiosControllerBase with Store, MapFailureMessage {
 
 extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   Future<void> handleLoadSession(AudioModel session, int version) async {
-    final List<AudioPlayTileEntity> audios =
-        session.audioList.map((e) => buildTile(e)).toList();
-
     final List<Map<String, String>> pending;
     try {
       pending = await _audioSyncManager.pendingUploads();
     } catch (_) {
       if (version == _loadVersion) {
+        final audios = session.audioList.map(buildTile).toList();
         currentState = AudiosState.loaded(
             [..._lastPendingTiles, ...audios], session.message);
       }
       rethrow;
     }
     if (version != _loadVersion) return;
+    for (final audio in session.audioList) {
+      if (audio.isRequested || audio.canPlay) {
+        _requestedAccess.remove(audio.id);
+      }
+    }
+    final audios = session.audioList.map(buildTile).toList();
     final optimisticTiles = pending.map(buildPendingTile).toList();
     _lastPendingTiles = optimisticTiles;
 
@@ -336,38 +348,178 @@ extension _AudiosControllerBasePrivate on _AudiosControllerBase {
   Future<void> requestAudio(AudioEntity audio) async {
     lastError = null;
     errorMessage = '';
-    void reportFailure(Failure failure) {
-      publishError(mapFailureMessage(failure), audio: audio);
+    if (audio.id?.trim().isEmpty ?? true) return;
+    if (!audio.canPlay && !audio.isRequested) {
+      if (_requestedAccess.contains(audio.id) ||
+          !_pendingAccess.add(audio.id!)) {
+        return;
+      }
+      try {
+        final request = await _audiosRepository.requestAccess(audio);
+        request.fold(
+          (failure) => publishError(mapFailureMessage(failure), audio: audio),
+          (session) {
+            _requestedAccess.add(audio.id!);
+            currentState = currentState.maybeWhen(
+              loaded: (tiles, message) => AudiosState.loaded([
+                for (final tile in tiles)
+                  tile.audio.id == audio.id ? buildTile(tile.audio) : tile,
+              ], message),
+              orElse: () => currentState,
+            );
+            actionSheetState = AudioTileAction.notice(
+                session.message?.trim().isNotEmpty == true
+                    ? session.message!
+                    : 'Solicitação enviada');
+          },
+        );
+      } finally {
+        _pendingAccess.remove(audio.id);
+      }
+      return;
     }
+    if (!audio.canPlay) return;
+    if (_loadingReplacement) {
+      ++_playbackRequest;
+      _loadingReplacement = false;
+      _playbackBusy = false;
+    }
+    if (_playbackBusy) return;
+    final request = ++_playbackRequest;
+    _playbackBusy = true;
+    try {
+      await _performAudioRequest(audio, request);
+    } finally {
+      if (request == _playbackRequest) {
+        _loadingReplacement = false;
+        _playbackBusy = false;
+      }
+    }
+  }
 
-    final bool isRequestRequired = !audio.canPlay && !audio.isRequested;
-    if (isRequestRequired) {
-      final request = await _audiosRepository.requestAccess(audio);
-      request.fold(
-        reportFailure,
-        (session) =>
-            actionSheetState = AudioTileAction.notice(session.message!),
-      );
-    } else if (audio.canPlay) {
+  Future<void> _performAudioRequest(AudioEntity audio, int request) async {
+    if (audio.canPlay) {
+      if (playingAudioState.maybeWhen(
+          playing: (current) => audio.id != null && current.id == audio.id,
+          orElse: () => false)) {
+        final sourceVersion = _sourceVersion;
+        try {
+          await _audioPlayer.pause();
+          if (sourceVersion != _sourceVersion) return;
+          _pausedAudio = audio;
+          playingAudioState = const AudioPlaying.none();
+        } catch (error) {
+          if (sourceVersion != _sourceVersion) return;
+          if (error is PlaybackSourceLostFailure) {
+            _pausedAudio = null;
+            _playbackFinished = true;
+            ++_sourceVersion;
+            playingAudioState = const AudioPlaying.none();
+          }
+          errorMessage = 'Não foi possível pausar o áudio.';
+        }
+        return;
+      }
+      if (audio.id != null && _pausedAudio?.id == audio.id) {
+        final sourceVersion = _sourceVersion;
+        try {
+          var rejected = false;
+          await _audioPlayer.resume(onError: (_) {
+            if (sourceVersion != _sourceVersion) return;
+            rejected = true;
+            _pausedAudio = audio;
+            playingAudioState = const AudioPlaying.none();
+            errorMessage = 'Não foi possível retomar o áudio.';
+          });
+          if (sourceVersion != _sourceVersion) return;
+          if (!_playbackFinished && !rejected) {
+            _pausedAudio = null;
+            playingAudioState = AudioPlaying.playing(audio);
+          }
+        } catch (error) {
+          if (sourceVersion != _sourceVersion) return;
+          if (error is PlaybackSourceLostFailure) {
+            ++_sourceVersion;
+            _pausedAudio = null;
+            _playbackFinished = true;
+            playingAudioState = const AudioPlaying.none();
+          }
+          errorMessage = 'Não foi possível retomar o áudio.';
+        }
+        return;
+      }
+      var finished = false;
+      final sourceVersion = _sourceVersion;
+      _loadingReplacement = true;
       final playingAudio = await _audioPlayer.start(
         audio,
-        onFinished: () => playingAudioState = const AudioPlaying.none(),
+        onFinished: () {
+          finished = true;
+          _playbackFinished = true;
+          ++_sourceVersion;
+          _pausedAudio = null;
+          playingAudioState = const AudioPlaying.none();
+        },
       );
+      if (request != _playbackRequest) {
+        if (_sourceVersion == sourceVersion) {
+          playingAudio.fold((failure) {
+            if (failure is PlaybackSourceLostFailure) {
+              ++_sourceVersion;
+              _pausedAudio = null;
+              _playbackFinished = true;
+              playingAudioState = const AudioPlaying.none();
+            }
+          }, (_) {});
+        }
+        return;
+      }
+      _loadingReplacement = false;
       playingAudio.fold(
-        reportFailure,
-        (r) => playingAudioState = AudioPlaying.playing(r),
+        (failure) {
+          if (failure is PlaybackSourceLostFailure) {
+            ++_sourceVersion;
+            _pausedAudio = null;
+            _playbackFinished = true;
+            playingAudioState = const AudioPlaying.none();
+          }
+          publishError(mapFailureMessage(failure), audio: audio);
+        },
+        (r) {
+          if (!finished) {
+            ++_sourceVersion;
+            _playbackFinished = false;
+            _pausedAudio = null;
+            playingAudioState = AudioPlaying.playing(r);
+          }
+        },
       );
     }
   }
 
   AudioPlayTileEntity buildTile(AudioEntity audio) {
+    if (_requestedAccess.contains(audio.id) &&
+        !audio.canPlay &&
+        !audio.isRequested) {
+      audio = AudioEntity(
+        id: audio.id,
+        audioDuration: audio.audioDuration,
+        createdAt: audio.createdAt,
+        recordingNumber: audio.recordingNumber,
+        canPlay: audio.canPlay,
+        isRequested: true,
+        isRequestGranted: audio.isRequestGranted,
+      );
+    }
     String description = '';
     final bool requireRequestDownloadAudio =
         !audio.canPlay && !audio.isRequested && !audio.isRequestGranted;
     final bool waitingAutorization =
         !audio.canPlay && audio.isRequested && !audio.isRequestGranted;
 
-    if (requireRequestDownloadAudio) {
+    if (audio.id?.trim().isEmpty ?? true) {
+      description = 'Gravação indisponível';
+    } else if (requireRequestDownloadAudio) {
       description = 'Toque no ícone para solicitar o audio';
     } else if (waitingAutorization) {
       description = 'Aguardando autorização para realizar o download do audio';

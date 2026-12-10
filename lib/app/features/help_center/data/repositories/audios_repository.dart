@@ -54,9 +54,22 @@ class AudiosRepository implements IAudiosRepository {
     final endPoint = ['me', 'audios', audio.id, 'request-access'].join('/');
 
     try {
-      final response =
-          await _apiProvider!.post(path: endPoint).parseValidField();
-      return right(response);
+      final body = await _apiProvider!.post(path: endPoint);
+      if (body.trim().isEmpty) return right(const ValidField());
+      final data = jsonDecode(body) as Map<String, dynamic>;
+      final message = data['message'] ?? data['text'];
+      final success = data['success'];
+      final confirmed = success == 1 || success == true || success == '1';
+      if (success != null && !confirmed) {
+        return left(ServerSideFormFieldValidationFailure(
+            message: message is String && message.trim().isNotEmpty
+                ? message
+                : null));
+      }
+      if ((message is! String || message.trim().isEmpty) && !confirmed) {
+        throw const FormatException('Audio access was not confirmed');
+      }
+      return right(ValidField.fromJson(data));
     } catch (error, stack) {
       logError(error, stack);
       return left(MapExceptionToFailure.map(error));

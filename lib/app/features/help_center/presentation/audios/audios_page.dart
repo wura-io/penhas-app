@@ -188,7 +188,8 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
       List<AudioPlayTileEntity> tiles) {
     return tiles.map(
       (audio) {
-        final isPlaying = audio.audio == _playingAudio;
+        final isPlaying =
+            audio.audio.id != null && audio.audio.id == _playingAudio?.id;
         final backgroundColor = _selectingAudioMenu == audio.audio
             ? DesignSystemColors.blueyGrey
             : Colors.transparent;
@@ -407,16 +408,17 @@ class _AudiosPageState extends State<AudiosPage> with SnackBarHandler {
                             ));
                           },
                         ),
-                      ListTile(
-                        leading: SvgPicture.asset(
-                          'assets/images/svg/tweet_action/tweet_action_delete.svg',
+                      if (audio.id?.trim().isNotEmpty == true)
+                        ListTile(
+                          leading: SvgPicture.asset(
+                            'assets/images/svg/tweet_action/tweet_action_delete.svg',
+                          ),
+                          title: const Text('Apagar'),
+                          onTap: () {
+                            Navigator.of(context).pop();
+                            _confirmDelete(audio);
+                          },
                         ),
-                        title: const Text('Apagar'),
-                        onTap: () {
-                          Navigator.of(context).pop();
-                          _confirmDelete(audio);
-                        },
-                      ),
                     ],
                   ),
                 ),

@@ -377,8 +377,7 @@ void main() {
         findsNothing);
   });
 
-  testWidgets(
-      'same playback error from another recording does not mask this one',
+  testWidgets('superseded playback error does not mask this recording',
       (tester) async {
     recordings.add(AudioEntity(
       id: 'other-recording',
@@ -428,7 +427,7 @@ void main() {
         findsOneWidget);
     Navigator.of(tester.element(find.byType(BottomSheet))).pop();
     await tester.pumpAndSettle();
-    expect(find.byType(SnackBar), findsOneWidget);
+    expect(find.byType(SnackBar), findsNothing);
   });
 
   testWidgets('playback failure just before opening options remains visible',
@@ -558,7 +557,7 @@ void main() {
         find.text('Não foi possível atualizar as gravações.'), findsOneWidget);
   });
 
-  testWidgets('audio without ID shows its own playback failure in its options',
+  testWidgets('audio without ID shows its own error without offering playback',
       (tester) async {
     recordings = [
       AudioEntity(
@@ -570,17 +569,17 @@ void main() {
         isRequestGranted: false,
       ),
     ];
-    final playback = Completer<Either<Failure, AudioEntity>>();
-    when(() => player.start(any(), onFinished: any(named: 'onFinished')))
-        .thenAnswer((_) => playback.future);
     await tester
         .pumpWidget(MaterialApp(home: AudiosPage(controller: controller)));
     await tester.pumpAndSettle();
-    await tester.tap(find.byTooltip('Ouvir áudio'));
-    await tester.pump();
+    expect(find.byTooltip('Áudio indisponível'), findsOneWidget);
+    verifyNever(
+        () => player.start(any(), onFinished: any(named: 'onFinished')));
     await tester.tap(find.byTooltip('Mais opções'));
     await tester.pumpAndSettle();
-    playback.complete(left(ServerFailure()));
+    controller.publishError(
+        'O servidor está com problema neste momento, tente novamente.',
+        audio: recordings.single);
     await tester.pumpAndSettle();
 
     const message =
@@ -611,6 +610,7 @@ void main() {
 
     expect(find.textContaining('penhas@azmina.com.br'), findsOneWidget);
     expect(find.text('Exportar evidências'), findsNothing);
+    expect(find.text('Apagar'), findsNothing);
   });
 
   testWidgets('delete failure is not attributed to an in-flight playback',

@@ -43,6 +43,8 @@ class AudioDownloadFailure extends Failure {}
 
 class FileSystemFailure extends Failure {}
 
+class PlaybackSourceLostFailure extends FileSystemFailure {}
+
 class InvalidArgumentsFailure extends Failure {}
 
 class GpsFailure extends Failure {
