@@ -12,23 +12,26 @@ void main() {
   // not, so initialize it explicitly for the tests.
   setUpAll(() => initializeDateFormatting('pt_BR'));
 
-  AudioEntity audio({DateTime? createdAt, int? recordingNumber}) => AudioEntity(
+  AudioEntity audio(
+          {DateTime? createdAt, int? recordingNumber, bool canPlay = false}) =>
+      AudioEntity(
         id: 'event.aac',
         audioDuration: '1m30s',
         createdAt: createdAt,
         recordingNumber: recordingNumber,
-        canPlay: false,
+        canPlay: canPlay,
         isRequested: false,
         isRequestGranted: false,
       );
 
-  Future<void> pump(WidgetTester tester, AudioPlayTileEntity tile) {
+  Future<void> pump(WidgetTester tester, AudioPlayTileEntity tile,
+      {bool isPlaying = false}) {
     return tester.pumpWidget(
       MaterialApp(
         home: Scaffold(
           body: AudioPlayWidget(
             audioPlay: tile,
-            isPlaying: false,
+            isPlaying: isPlaying,
             backgroundColor: Colors.transparent,
           ),
         ),
@@ -58,6 +61,76 @@ void main() {
       expect(find.text(DateFormat.yMd('pt_BR').add_Hm().format(captured)),
           findsOneWidget);
       expect(tester.takeException(), isNull);
+    });
+
+    testWidgets('playable control reflects play, pause and resumed playback',
+        (tester) async {
+      var taps = 0;
+      final tile = AudioPlayTileEntity(
+        audio: audio(canPlay: true),
+        description: 'Áudio disponível',
+        onPlayAudio: (_) => taps++,
+        onActionSheet: (_) {},
+      );
+
+      await pump(tester, tile);
+      expect(find.byTooltip('Ouvir áudio'), findsOneWidget);
+      expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
+      await tester.tap(find.byTooltip('Ouvir áudio'));
+      await pump(tester, tile, isPlaying: true);
+      expect(find.byTooltip('Pausar áudio'), findsOneWidget);
+      expect(find.byIcon(Icons.pause_circle_filled), findsOneWidget);
+      await tester.tap(find.byTooltip('Pausar áudio'));
+      expect(taps, 2);
+      await pump(tester, tile);
+      expect(find.byIcon(Icons.play_circle_filled), findsOneWidget);
+    });
+
+    testWidgets('granted recording without ID cannot request or play',
+        (tester) async {
+      var taps = 0;
+      final invalid = AudioEntity(
+          id: null,
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: false,
+          isRequested: false,
+          isRequestGranted: false);
+      final tile = AudioPlayTileEntity(
+        audio: invalid,
+        description: 'Gravação indisponível',
+        onPlayAudio: (_) => taps++,
+        onActionSheet: (_) {},
+      );
+
+      await pump(tester, tile);
+      expect(find.byTooltip('Áudio indisponível'), findsOneWidget);
+      final control = tester.widget<IconButton>(find.byType(IconButton).first);
+      expect(control.onPressed, isNull);
+      expect(taps, 0);
+    });
+
+    testWidgets('requested recording cannot submit another access request',
+        (tester) async {
+      var taps = 0;
+      final requested = AudioEntity(
+          id: 'recording',
+          audioDuration: '1s',
+          createdAt: DateTime(2026),
+          canPlay: false,
+          isRequested: true,
+          isRequestGranted: false);
+      final tile = AudioPlayTileEntity(
+          audio: requested,
+          description: 'Aguardando autorização',
+          onPlayAudio: (_) => taps++,
+          onActionSheet: (_) {});
+
+      await pump(tester, tile);
+      expect(find.byTooltip('Aguardando autorização'), findsOneWidget);
+      expect(tester.widget<IconButton>(find.byType(IconButton).first).onPressed,
+          isNull);
+      expect(taps, 0);
     });
 
     testWidgets('uploading tile shows spinner, progress bar and no controls',

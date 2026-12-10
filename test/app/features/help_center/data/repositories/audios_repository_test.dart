@@ -97,5 +97,91 @@ void main() {
       // assert
       expect(result, expected);
     });
+
+    test('empty request response is accepted as a successful no-content reply',
+        () async {
+      when(() => apiProvider.post(
+            path: any(named: 'path'),
+            headers: any(named: 'headers'),
+            parameters: any(named: 'parameters'),
+          )).thenAnswer((_) async => '');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect(await sut.requestAccess(audio), right(const ValidField()));
+    });
+
+    test('malformed request response does not confirm access', () async {
+      when(() => apiProvider.post(
+            path: any(named: 'path'),
+            headers: any(named: 'headers'),
+            parameters: any(named: 'parameters'),
+          )).thenAnswer((_) async => '{invalid');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect((await sut.requestAccess(audio)).isLeft(), isTrue);
+    });
+
+    for (final success in ['\"0\"', '0', 'false']) {
+      test('request refusal $success retains the server explanation', () async {
+        when(() => apiProvider.post(
+                  path: any(named: 'path'),
+                  headers: any(named: 'headers'),
+                  parameters: any(named: 'parameters'),
+                ))
+            .thenAnswer((_) async =>
+                '{\"success\":$success,\"message\":\"Solicite por chat\"}');
+        const audio = AudioEntity(
+          id: '123',
+          audioDuration: '1s',
+          createdAt: null,
+          canPlay: false,
+          isRequested: false,
+          isRequestGranted: false,
+        );
+
+        final response = await sut.requestAccess(audio);
+        expect(
+            response.fold(
+                (failure) =>
+                    (failure as ServerSideFormFieldValidationFailure).message,
+                (_) => null),
+            'Solicite por chat');
+      });
+    }
+
+    test('string success one confirms a request', () async {
+      when(() => apiProvider.post(
+                path: any(named: 'path'),
+                headers: any(named: 'headers'),
+                parameters: any(named: 'parameters'),
+              ))
+          .thenAnswer(
+              (_) async => '{"success":"1","message":"Solicitação enviada"}');
+      const audio = AudioEntity(
+        id: '123',
+        audioDuration: '1s',
+        createdAt: null,
+        canPlay: false,
+        isRequested: false,
+        isRequestGranted: false,
+      );
+
+      expect(await sut.requestAccess(audio),
+          right(const ValidField(message: 'Solicitação enviada')));
+    });
   });
 }
