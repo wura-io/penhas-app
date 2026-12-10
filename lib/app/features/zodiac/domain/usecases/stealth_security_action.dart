@@ -116,12 +116,9 @@ class StealthSecurityAction {
     } catch (error, stack) {
       logError(error, stack);
     }
+    await _audioServices.dispose();
     await _nativeStateSubscription?.cancel();
-    try {
-      await _audioServices.dispose();
-    } catch (error, stack) {
-      logError(error, stack);
-    }
+    _nativeStateSubscription = null;
 
     try {
       if (_streamController != null) {

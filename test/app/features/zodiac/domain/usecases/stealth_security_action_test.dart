@@ -145,6 +145,24 @@ void main() {
       verify(() => audioServices.dispose()).called(1);
     });
 
+    test('failed native cleanup stays observable and can be retried', () async {
+      _configureMock();
+      var stops = 0;
+      var cleanups = 0;
+      when(() => audioServices.stop()).thenAnswer((_) async {
+        if (++stops == 1) throw StateError('microphone still active');
+      });
+      when(() => audioServices.dispose()).thenAnswer((_) async {
+        if (++cleanups == 1) throw StateError('cleanup not confirmed');
+      });
+      await stealthSecurityAction.start();
+
+      await expectLater(stealthSecurityAction.dispose(), throwsStateError);
+      await stealthSecurityAction.dispose();
+      expect(stops, 2);
+      expect(cleanups, 2);
+    });
+
     test('stop requested during start waits and finalizes that capture',
         () async {
       _configureMock();
