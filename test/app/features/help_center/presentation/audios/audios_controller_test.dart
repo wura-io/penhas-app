@@ -135,6 +135,22 @@ void main() {
         expect(tiles.every((t) => t.uploadStatus == null), isTrue);
       });
 
+      test('keeps access instructions but does not repeat the play hint',
+          () async {
+        await sut.loadPage();
+        final tiles = loadedTiles(sut.currentState);
+        expect(
+            tiles
+                .where((t) => t.audio.canPlay)
+                .every((t) => t.description.isEmpty),
+            isTrue);
+        expect(
+            tiles
+                .where((t) => !t.audio.canPlay)
+                .every((t) => t.description.isNotEmpty),
+            isTrue);
+      });
+
       test('emits an error state when the fetch fails', () async {
         // arrange
         when(() => audiosRepository.fetch())
