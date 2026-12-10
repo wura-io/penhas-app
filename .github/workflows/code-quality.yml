@@ -218,7 +218,7 @@ jobs:
       contents: read
       pull-requests: read
     name: Run native audio tests (Swift)
-    # Same label the distribution workflow uses; macos-latest sat queued.
+    # Intel avoids the hosted macOS arm64 pool's capacity cancellations.
     runs-on: macos-26-intel
     timeout-minutes: 25
     steps:
