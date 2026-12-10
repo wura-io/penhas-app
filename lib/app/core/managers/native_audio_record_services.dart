@@ -242,6 +242,24 @@ class NativeAudioRecordServices extends AudioPermissionServices
 
   @override
   Future<void> dispose() async {
+    if (_activeSession == null && _starting != null) {
+      try {
+        await _starting;
+      } catch (_) {
+        // A failed start may still have left a session to clean up.
+      }
+    }
+    final session = _activeSession;
+    if (session != null) {
+      final terminal = await _native.cleanupStart(session: session);
+      if ((terminal['session'] as String?)?.toLowerCase() !=
+              session.toLowerCase() ||
+          !['stopped', 'failed', 'interrupted', 'needs_user_action']
+              .contains(terminal['state'])) {
+        throw StateError('Recording cleanup was not confirmed');
+      }
+      if (_activeSession == session) _activeSession = null;
+    }
     await _subscription?.cancel();
     _subscription = null;
     await _progress.close();

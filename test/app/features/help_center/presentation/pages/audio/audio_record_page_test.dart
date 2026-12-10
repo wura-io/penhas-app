@@ -123,6 +123,7 @@ void main() {
     when(() => controller.audioActivity).thenAnswer((_) => updates.stream);
     when(() => controller.startAudioRecord())
         .thenThrow(StateError('microphone unavailable'));
+    when(() => controller.dispose()).thenAnswer((_) async {});
     when(() => controller.supportsPause).thenReturn(false);
     await tester
         .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
@@ -396,5 +397,63 @@ void main() {
     verify(() => navigator.pop(false)).called(1);
     expect(
         find.text('Áudio gravado e salvo em Minhas gravações'), findsNothing);
+  });
+
+  testWidgets('failed cleanup keeps the unconfirmed recording page open',
+      (tester) async {
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord()).thenAnswer((_) async {});
+    when(() => controller.stopAudioRecord())
+        .thenThrow(StateError('finalization failed'));
+    var cleanups = 0;
+    when(() => controller.dispose()).thenAnswer((_) async {
+      if (++cleanups == 1) throw StateError('microphone still active');
+    });
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+
+    await tester.tap(find.text('Sair sem confirmar salvamento'));
+    await tester.pump();
+    verifyNever(() => navigator.pop(false));
+    expect(find.text('Sair sem confirmar salvamento'), findsOneWidget);
+
+    await tester.tap(find.text('Sair sem confirmar salvamento'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    expect(cleanups, 2);
+  });
+
+  testWidgets('failed start cleanup must be retried before leaving',
+      (tester) async {
+    final controller = _Controller();
+    final navigator = _Navigator();
+    Modular.navigatorDelegate = navigator;
+    when(() => controller.audioActivity)
+        .thenAnswer((_) => const Stream<AudioActivity>.empty());
+    when(() => controller.startAudioRecord())
+        .thenThrow(StateError('partial start'));
+    var cleanups = 0;
+    when(() => controller.dispose()).thenAnswer((_) async {
+      if (++cleanups == 1) throw StateError('microphone still active');
+    });
+    when(() => controller.supportsPause).thenReturn(false);
+    await tester
+        .pumpWidget(MaterialApp(home: AudioRecordPage(controller: controller)));
+    await tester.pump();
+    final pop = find.byWidgetPredicate((widget) => widget is PopScope);
+    expect(tester.widget<PopScope>(pop).canPop, isFalse);
+
+    await tester.tap(find.bySemanticsIdentifier('audio-stop'));
+    await tester.pump();
+    verify(() => navigator.pop(false)).called(1);
+    expect(cleanups, 2);
   });
 }

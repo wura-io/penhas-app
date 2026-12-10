@@ -125,6 +125,12 @@ void main() {
       if (call.method == 'start') {
         throw PlatformException(code: 'busy', message: 'Other session active');
       }
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session'],
+        };
+      }
       throw StateError('Unexpected native call: ${call.method}');
     });
     final recorder = _GrantedRecorder();
@@ -199,6 +205,10 @@ void main() {
                 outcome == 'different-session' ? 'previous' : startedSession,
           };
         }
+        if (call.method == 'cleanupStart') {
+          expect((call.arguments as Map)['session'], startedSession);
+          return {'state': 'failed', 'session': startedSession};
+        }
         throw StateError('Unexpected call: ${call.method}');
       });
       final recorder = _GrantedRecorder();
@@ -256,6 +266,39 @@ void main() {
     }
   });
 
+  test('dispose retains a live session until cleanup is confirmed', () async {
+    messenger.setMockMethodCallHandler(events, (_) async => null);
+    String? session;
+    var cleanups = 0;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        session = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'stop') {
+        expect((call.arguments as Map)['session'], session);
+        throw PlatformException(code: 'finalization');
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        if (++cleanups == 1) {
+          throw PlatformException(code: 'still-recording');
+        }
+        return {'state': 'failed', 'session': session};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder();
+    await recorder.start();
+    await expectLater(recorder.stop(), throwsA(isA<PlatformException>()));
+
+    await expectLater(recorder.dispose(), throwsA(isA<PlatformException>()));
+    await recorder.dispose();
+    expect(cleanups, 2);
+  });
+
   test('failed start after interruption never signs an explicit user stop',
       () async {
     String? session;
@@ -309,6 +352,10 @@ void main() {
       }
       if (call.method == 'stop') {
         stops++;
+        return {'state': 'failed', 'session': previousSession};
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], previousSession);
         return {'state': 'failed', 'session': previousSession};
       }
       throw StateError('Unexpected call: ${call.method}');
@@ -435,6 +482,10 @@ void main() {
         expect((call.arguments as Map)['session'], session);
         stopRequested.complete();
         return nativeStop.future;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'failed', 'session': session};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -567,6 +618,12 @@ void main() {
         starts++;
         return null;
       }
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
       throw StateError('Unexpected call: ${call.method}');
     });
     final recorder = _GrantedRecorder(durations: () {
@@ -615,6 +672,10 @@ void main() {
       if (call.method == 'start') {
         session = (call.arguments as Map)['session'] as String;
         return null;
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], session);
+        return {'state': 'failed', 'session': session};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -716,6 +777,12 @@ void main() {
               };
       }
       if (call.method == 'start') return null;
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
       throw StateError('Unexpected native call: ${call.method}');
     });
     final recorder = _GrantedRecorder();
@@ -749,6 +816,10 @@ void main() {
       if (call.method == 'stop') {
         final session = (call.arguments as Map)['session'] as String;
         return {'state': 'stopped', 'session': session};
+      }
+      if (call.method == 'cleanupStart') {
+        expect((call.arguments as Map)['session'], sessions.last);
+        return {'state': 'failed', 'session': sessions.last};
       }
       throw StateError('Unexpected call: ${call.method}');
     });
@@ -862,6 +933,12 @@ void main() {
         if (call.method == 'configuredOwner') return 'persisted-owner';
         if (call.method == 'getState') return {'state': recoveredState};
         if (call.method == 'start') return null;
+        if (call.method == 'cleanupStart') {
+          return {
+            'state': 'failed',
+            'session': (call.arguments as Map)['session'],
+          };
+        }
         throw StateError('Unexpected native call: ${call.method}');
       });
       var requests = 0;
@@ -930,6 +1007,12 @@ void main() {
         };
       }
       if (call.method == 'start') return null;
+      if (call.method == 'cleanupStart') {
+        return {
+          'state': 'failed',
+          'session': (call.arguments as Map)['session']
+        };
+      }
       throw StateError('Unexpected native call: ${call.method}');
     });
     final client = MockClient((request) async {
@@ -975,6 +1058,10 @@ void main() {
               },
             ],
           };
+        }
+        if (call.method == 'cleanupStart') {
+          expect((call.arguments as Map)['session'], 'existing-session');
+          return {'state': 'failed', 'session': 'existing-session'};
         }
         throw PlatformException(
             code: 'busy', message: 'Capture is already active');

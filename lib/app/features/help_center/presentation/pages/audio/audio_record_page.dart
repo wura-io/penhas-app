@@ -47,7 +47,13 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
       try {
         await controller.dispose();
       } catch (_) {
-        // Still allow the user to leave without claiming a saved recording.
+        if (mounted) {
+          showSnackBar(
+              scaffoldKey: _scaffoldKey,
+              message:
+                  'Não foi possível encerrar a gravação. Tente novamente.');
+        }
+        return;
       }
       if (!mounted) return;
       setState(() => _startCleanupDone = true);
@@ -164,6 +170,20 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   Future<void> _leaveAfterStartFailure() async {
     await _starting;
     if (!mounted) return;
+    if (!_startCleanupDone) {
+      try {
+        await controller.dispose();
+      } catch (_) {
+        if (!mounted) return;
+        setState(() => _stopping = false);
+        showSnackBar(
+            scaffoldKey: _scaffoldKey,
+            message: 'Não foi possível encerrar a gravação. Tente novamente.');
+        return;
+      }
+      if (!mounted) return;
+      setState(() => _startCleanupDone = true);
+    }
     if (ModalRoute.of(context)?.isCurrent == true) {
       Modular.to.pop(false);
     } else {
@@ -181,7 +201,12 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     try {
       await controller.dispose();
     } catch (_) {
-      // Releasing a failed listener must not trap the user on this page.
+      if (mounted) {
+        showSnackBar(
+            scaffoldKey: _scaffoldKey,
+            message: 'Não foi possível encerrar a gravação. Tente novamente.');
+      }
+      return;
     }
     if (mounted && ModalRoute.of(context)?.isCurrent == true) {
       Modular.to.pop(false);
