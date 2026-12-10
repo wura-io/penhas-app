@@ -157,7 +157,12 @@ class NativeAudioRecordServices extends AudioPermissionServices
       final recovered = await _native.getState();
       if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
           recovered['state'] == 'needs_user_action') {
-        _onEvent(recovered);
+        _progress.add(AudioActivity(_time, 0,
+            status: recovered['state'] == 'needs_user_action'
+                ? 'needs_user_action'
+                : 'recovery',
+            recoveryWarnings: List<String>.from(
+                recovered['recoveryWarnings'] as List? ?? const [])));
       }
       final (_, maximum) = await durations();
       if (_disposed) throw StateError('Recording service disposed');
@@ -221,8 +226,9 @@ class NativeAudioRecordServices extends AudioPermissionServices
     if (event['type'] != 'progress' && event['type'] != 'state') return;
     final active = _activeSession;
     final session = event['session'] as String?;
-    if (active != null &&
-        (session == null || active.toLowerCase() != session.toLowerCase())) {
+    if (active == null ||
+        session == null ||
+        active.toLowerCase() != session.toLowerCase()) {
       return;
     }
     final ms = (event['elapsedMs'] as num?)?.toInt();

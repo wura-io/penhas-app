@@ -38,10 +38,13 @@ class _GateNextConfiguration extends _Configuration {
 }
 
 class _GrantedRecorder extends NativeAudioRecordServices {
-  _GrantedRecorder({http.Client? client, IApiServerConfigure? configuration})
-      : super(
+  _GrantedRecorder({
+    http.Client? client,
+    IApiServerConfigure? configuration,
+    Future<(int, int)> Function()? durations,
+  }) : super(
             configuration: configuration ?? _Configuration(),
-            durations: () async => (30, 900),
+            durations: durations ?? (() async => (30, 900)),
             client: client);
 
   @override
@@ -574,6 +577,55 @@ void main() {
       expect(progress.map((event) => event.status), ['recording']);
       expect(progress.single.time, '00:01:00');
     } finally {
+      await subscription.cancel();
+      await recorder.dispose();
+    }
+  });
+
+  test('replayed terminal event cannot stop a new session before it starts',
+      () async {
+    final listening = Completer<MockStreamHandlerEventSink>();
+    final durationsRequested = Completer<void>();
+    final releaseDurations = Completer<(int, int)>();
+    final eventChannel = EventChannel(events.name);
+    messenger.setMockStreamHandler(
+        eventChannel,
+        MockStreamHandler.inline(
+            onListen: (_, sink) => listening.complete(sink)));
+    addTearDown(() => messenger.setMockStreamHandler(eventChannel, null));
+    String? startedSession;
+    messenger.setMockMethodCallHandler(methods, (call) async {
+      if (call.method == 'configuredOwner') return 'owner';
+      if (call.method == 'getState') return {'state': 'idle'};
+      if (call.method == 'start') {
+        startedSession = (call.arguments as Map)['session'] as String;
+        return null;
+      }
+      if (call.method == 'cleanupStart') {
+        return {'state': 'failed', 'session': startedSession};
+      }
+      throw StateError('Unexpected call: ${call.method}');
+    });
+    final recorder = _GrantedRecorder(durations: () {
+      durationsRequested.complete();
+      return releaseDurations.future;
+    });
+    final progress = <AudioActivity>[];
+    final subscription = recorder.onProgress.listen(progress.add);
+    final starting = recorder.start();
+    try {
+      await durationsRequested.future;
+      final sink = await listening.future;
+      sink.success({
+        'type': 'state',
+        'state': 'stopped',
+        'session': 'previous-recording'
+      });
+      await Future<void>.delayed(Duration.zero);
+      expect(progress, isEmpty);
+    } finally {
+      releaseDurations.complete((30, 900));
+      await starting;
       await subscription.cancel();
       await recorder.dispose();
     }
