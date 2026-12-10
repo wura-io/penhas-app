@@ -224,7 +224,9 @@ class _TweetMediaImagesState extends State<TweetMediaImages> {
     if (trusted.isEmpty) return const SizedBox.shrink();
 
     return FutureBuilder<String?>(
-      future: _token ??= configuration.apiToken,
+      future: _token ??= configuration is IStrictApiTokenReader
+          ? (configuration as IStrictApiTokenReader).verifiedApiToken
+          : configuration.apiToken,
       builder: (context, snapshot) {
         if (snapshot.connectionState == ConnectionState.done &&
             snapshot.hasError) {

@@ -36,6 +36,22 @@ class _SessionConfiguration extends ChangeNotifier
   }
 }
 
+class _StrictSessionConfiguration extends _SessionConfiguration
+    implements IStrictApiTokenReader {
+  int strictReads = 0;
+  int tokenReads = 0;
+
+  @override
+  Future<String?> get apiToken async =>
+      ++tokenReads == 1 ? '' : 'session-token';
+
+  @override
+  Future<String?> get verifiedApiToken async {
+    if (++strictReads == 1) throw StateError('temporary storage failure');
+    return 'session-token';
+  }
+}
+
 class _DelayedClient extends http.BaseClient {
   final response = Completer<http.StreamedResponse>();
   http.BaseRequest? request;
@@ -326,6 +342,30 @@ void main() {
     await tester.pumpWidget(page());
     await tester.pumpAndSettle();
     expect(reads, 2);
+    expect(requests, hasLength(1));
+  });
+
+  testWidgets('a swallowed token read error cannot strand signed images',
+      (tester) async {
+    final strict = _StrictSessionConfiguration();
+    Widget page() => MaterialApp(
+          home: Scaffold(
+            body: TweetMediaImages(
+              mediaUrls: const [
+                'https://api.penhas.com.br/media-download/?m=photo&q=sd&h=signed'
+              ],
+              configuration: strict,
+              client: imageClient,
+            ),
+          ),
+        );
+
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(requests, isEmpty);
+    await tester.pumpWidget(page());
+    await tester.pumpAndSettle();
+    expect(strict.strictReads, 2);
     expect(requests, hasLength(1));
   });
 
