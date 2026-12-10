@@ -152,16 +152,30 @@ final class NativeAudio {
         let format = input.outputFormat(forBus: 0)
         guard format.sampleRate > 0, format.channelCount > 0,
               format.commonFormat == .pcmFormatFloat32 else { throw StoreError.invalid }
-        let capture = try CaptureSession(store: store, owner: credentials.owner, session: session,
+        let capture: CaptureSession
+        do {
+            capture = try CaptureSession(store: store, owner: credentials.owner, session: session,
                                          sampleRate: Int(format.sampleRate), chunkSeconds: chunkSeconds, maxSeconds: maxSeconds)
+        } catch {
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            throw error
+        }
         capture.onFinalized = { id in
             self.emit(["type": "chunkFinalized", "id": id])
             self.uploader?.reconcile()
         }
+        let initialState: [String: Any]
+        do {
+            initialState = try capture.snapshot().channelState
+        } catch {
+            try? capture.fail(reconcile: { self.uploader?.reconcile() })
+            try? audio.setActive(false, options: .notifyOthersOnDeactivation)
+            throw error
+        }
         self.capture = capture; self.engine = engine; self.startReply = reply
         generation = UUID()
         let currentGeneration = generation
-        emit(try capture.snapshot().channelState)
+        emit(initialState)
         input.installTap(onBus: 0, bufferSize: 4096, format: format) { [weak self] buffer, _ in
             guard let self else { return }
             guard self.slots.wait(timeout: .now()) == .success else {
@@ -276,6 +290,35 @@ final class NativeAudio {
         if let capture { emit(try capture.snapshot().channelState) }
         uploader?.reconcile()
     }
+
+    func stopConfirmed(session: String) throws -> [String: Any] {
+        if let capture, capture.id.caseInsensitiveCompare(session) == .orderedSame {
+            try stop()
+        }
+        guard let credentials = try Credentials.load() else { throw StoreError.invalid }
+        let store = try environment()
+        let interrupted = try store.session(session, owner: credentials.owner).state == "interrupted"
+        let confirmed = try store.confirmStop(session, owner: credentials.owner)
+        if interrupted {
+            if capture == nil,
+               let currentSession = state["session"] as? String,
+               currentSession.caseInsensitiveCompare(confirmed.id) == .orderedSame {
+                emit(confirmed.channelState)
+            }
+            uploader?.reconcile()
+        }
+        return confirmed.channelState
+    }
+
+    func cleanupStart(session: String) throws -> [String: Any] {
+        if let capture, capture.id.caseInsensitiveCompare(session) == .orderedSame {
+            try stop(failed: true)
+        }
+        guard let credentials = try Credentials.load() else { throw StoreError.invalid }
+        let store = try environment()
+        return try store.inactiveSession(session, owner: credentials.owner).channelState
+    }
+
     private func fail(_ message: String) {
         do { try stop(failed: true) }
         catch {

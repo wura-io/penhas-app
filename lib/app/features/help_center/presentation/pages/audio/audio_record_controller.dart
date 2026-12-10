@@ -4,7 +4,7 @@ import 'package:flutter_modular/flutter_modular.dart';
 import 'package:mobx/mobx.dart';
 
 import '../../../../../core/managers/audio_record_services.dart';
-import '../../../../../core/managers/native_audio_record_services.dart';
+import '../../../../../shared/logger/log.dart';
 import '../../../../authentication/presentation/shared/map_failure_message.dart';
 
 part 'audio_record_controller.g.dart';
@@ -28,24 +28,28 @@ abstract class _AudioRecordController with Store, MapFailureMessage {
 
   @action
   Future<void> stopAudioRecord() async {
-    await dispose();
+    await _audioServices.stop();
+    unawaited(_releaseService());
     Modular.to.pop(true);
   }
 
   Stream<AudioActivity> get audioActivity => _audioServices.onProgress;
-  bool get supportsPause => _audioServices is NativeAudioRecordServices;
-  Future<void> pauseAudioRecord() async {
-    final service = _audioServices;
-    if (service is NativeAudioRecordServices) await service.pause();
-  }
 
-  Future<void> resumeAudioRecord() async {
-    final service = _audioServices;
-    if (service is NativeAudioRecordServices) await service.resume();
+  Future<void> _releaseService() async {
+    try {
+      await _audioServices.dispose();
+    } catch (error, stack) {
+      logError(error, stack);
+    }
   }
 
   Future<void> dispose() async {
     await _audioServices.stop();
     await _audioServices.dispose();
+  }
+
+  Future<void> closeWithoutSaving() async {
+    await _audioServices.dispose();
+    Modular.to.pop(false);
   }
 }

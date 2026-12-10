@@ -48,6 +48,13 @@ class PenhasNativeAudio {
       });
 
   Future<void> stop() => _channel.invokeMethod('stop');
+  Future<Map<String, dynamic>> stopConfirmed({required String session}) async =>
+      Map<String, dynamic>.from(
+          await _channel.invokeMapMethod('stop', {'session': session}) ?? {});
+  Future<Map<String, dynamic>> cleanupStart({required String session}) async =>
+      Map<String, dynamic>.from(await _channel
+              .invokeMapMethod('cleanupStart', {'session': session}) ??
+          {});
   Future<void> pause() => _channel.invokeMethod('pause');
   Future<void> resume() => _channel.invokeMethod('resume');
   Future<void> suspend() => _channel.invokeMethod('suspend');

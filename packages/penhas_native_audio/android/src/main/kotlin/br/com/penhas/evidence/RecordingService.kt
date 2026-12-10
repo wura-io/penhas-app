@@ -20,16 +20,42 @@ internal fun SessionState.channelState(): Map<String, Any> = mapOf(
     "recoveryWarnings" to events.filter { it.type == "recovery_warning" }.map { it.reason }.distinct(),
 )
 
+internal fun terminalStopError(terminal: Map<String, Any>): String? =
+    if (terminal["state"] == "stopped" && terminal["message"] == null) null
+    else terminal["message"] as? String ?: "Recording finalization not confirmed"
+
+internal fun checkRecordingState(state: Int, stopping: Boolean) {
+    if (!stopping) check(state == AudioRecord.RECORDSTATE_RECORDING) { "Microphone not recording" }
+}
+
+internal fun appendCompletedRead(capture: CaptureSession, samples: ShortArray, count: Int, stopping: Boolean): Int? {
+    if (count <= 0) {
+        if (stopping) return null
+        error("Microphone read failed ($count)")
+    }
+    val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
+    var peak = 0
+    for (i in 0 until count) { bytes.putShort(samples[i]); peak = maxOf(peak, abs(samples[i].toInt())) }
+    capture.append(bytes.array())
+    return peak
+}
+
 internal object NativeRuntime {
     @Volatile var state: Map<String, Any> = mapOf("type" to "state", "state" to "idle")
     @Volatile var stopRequested = false
+    @Volatile var stopSource = "user"
     @Volatile var active = false
+    @Volatile var activeSession: String? = null
+    @Volatile var cancelBlockedRead: (() -> Unit)? = null
     private var initialized = false
     var listener: ((Map<String, Any>) -> Unit)? = null
     var startReply: ((String?) -> Unit)? = null
-    val stopReplies = mutableListOf<() -> Unit>()
+    val stopReplies = mutableListOf<(String?, Map<String, Any>?) -> Unit>()
     val controls = java.util.concurrent.LinkedBlockingQueue<Pair<String, (String?) -> Unit>>()
     val io = Executors.newSingleThreadExecutor()
+    private val microphoneInterrupt = Executors.newSingleThreadExecutor { task ->
+        Thread(task, "penhas-microphone-interrupt").apply { isDaemon = true }
+    }
     private val main = Handler(Looper.getMainLooper())
     /** Called on io before any service start; recovery never runs beside a live writer. */
     fun restore(context: android.content.Context) {
@@ -47,7 +73,26 @@ internal object NativeRuntime {
         main.post { listener?.invoke(event) }
     }
     fun started(error: String? = null) { main.post { startReply?.invoke(error); startReply = null } }
-    fun stopped() { main.post { stopReplies.toList().forEach { it() }; stopReplies.clear() } }
+    fun stopped(error: String? = null, terminal: Map<String, Any>? = null) {
+        val pending = stopReplies.toList()
+        stopReplies.clear()
+        main.post { pending.forEach { it(error, terminal) } }
+    }
+    fun shouldConfirmStoredSession(expectedSession: String?): Boolean =
+        expectedSession != null && (!active || activeSession != expectedSession)
+
+    fun requestStop(expectedSession: String?, source: String = "user", done: (String?, Map<String, Any>?) -> Unit) {
+        if (expectedSession != null && expectedSession != activeSession) {
+            done("Recording session changed", null)
+            return
+        }
+        if (!active) { done(null, null); return }
+        stopReplies.add(done)
+        if (!stopRequested) stopSource = source
+        stopRequested = true
+        val interrupt = cancelBlockedRead
+        if (interrupt != null) microphoneInterrupt.execute { runCatching { interrupt() } }
+    }
     fun controlCompleted(reply: (String?) -> Unit, error: String? = null) { main.post { reply(error) } }
 }
 
@@ -61,8 +106,9 @@ class RecordingService : Service() {
         if (!destroyed) return
         terminalState = null
         NativeRuntime.active = false
+        NativeRuntime.activeSession = null
         NativeRuntime.emit(terminal)
-        NativeRuntime.stopped()
+        NativeRuntime.stopped(terminalStopError(terminal), terminal)
     }
     override fun onBind(intent: Intent?) = null
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -112,6 +158,7 @@ class RecordingService : Service() {
             recorder = AudioRecord(MediaRecorder.AudioSource.MIC, rate, AudioFormat.CHANNEL_IN_MONO,
                 AudioFormat.ENCODING_PCM_16BIT, maxOf(minimum * 4, rate * 2))
             check(recorder.state == AudioRecord.STATE_INITIALIZED) { "Microphone unavailable" }
+            NativeRuntime.cancelBlockedRead = { try { recorder?.stop() } catch (_: Exception) { } }
             if (Build.VERSION.SDK_INT >= 29) {
                 recordingCallback = object : AudioManager.AudioRecordingCallback() {
                     override fun onRecordingConfigChanged(configs: MutableList<AudioRecordingConfiguration>) {
@@ -125,7 +172,7 @@ class RecordingService : Service() {
                 NativeRuntime.io.execute { UploadWorker.enqueue(this, id) }
             }
             recorder.startRecording()
-            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+            checkRecordingState(recorder.recordingState, NativeRuntime.stopRequested)
             captureLoop(recorder, capture, silencingChanges)
         } catch (e: Exception) {
             failure = e.message ?: "Recording failed"
@@ -133,6 +180,7 @@ class RecordingService : Service() {
         } finally {
             val explicitlyStopped = NativeRuntime.stopRequested
             NativeRuntime.stopRequested = true
+            NativeRuntime.cancelBlockedRead = null
             drainControls()
             if (Build.VERSION.SDK_INT >= 29) {
                 recordingCallback?.let { recorder?.unregisterAudioRecordingCallback(it) }
@@ -154,18 +202,18 @@ class RecordingService : Service() {
             if (capture.snapshot().state == "paused") continue
             if (NativeRuntime.stopRequested) break
             val count = recorder.read(samples, 0, samples.size, AudioRecord.READ_BLOCKING)
-            check(count > 0) { "Microphone read failed ($count)" }
-            if (!processSilencing(recorder, capture, silencingChanges)) {
+            if (count > 0 && !processSilencing(recorder, capture, silencingChanges)) {
                 if (capture.snapshot().state == "needs_user_action") break
                 continue
             }
-            val peak = appendSamples(capture, samples, count)
+            val peak = appendCompletedRead(capture, samples, count, NativeRuntime.stopRequested) ?: break
             if (first) {
                 first = false
                 NativeRuntime.emit(capture.snapshot().channelState())
                 NativeRuntime.started()
             }
             emitProgress(capture, peak)
+            if (NativeRuntime.stopRequested) break
         }
     }
 
@@ -203,7 +251,7 @@ class RecordingService : Service() {
                     check(checkSelfPermission(android.Manifest.permission.RECORD_AUDIO) ==
                         android.content.pm.PackageManager.PERMISSION_GRANTED) { "Microphone permission revoked" }
                     recorder.startRecording()
-                    check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING)
+                    checkRecordingState(recorder.recordingState, NativeRuntime.stopRequested)
                 }
             }
             NativeRuntime.emit(capture.snapshot().channelState())
@@ -236,14 +284,6 @@ class RecordingService : Service() {
         return true
     }
 
-    private fun appendSamples(capture: CaptureSession, samples: ShortArray, count: Int): Int {
-        val bytes = ByteBuffer.allocate(count * 2).order(ByteOrder.LITTLE_ENDIAN)
-        var peak = 0
-        for (i in 0 until count) { bytes.putShort(samples[i]); peak = maxOf(peak, abs(samples[i].toInt())) }
-        capture.append(bytes.array())
-        return peak
-    }
-
     private fun drainControls() {
         while (true) {
             val pending = NativeRuntime.controls.poll() ?: break
@@ -256,7 +296,10 @@ class RecordingService : Service() {
             if (failure != null) {
                 if (capture?.snapshot()?.state == "resuming") capture.resumeFailed() else capture?.fail()
             }
-            else if (explicitlyStopped || capture?.snapshot()?.state != "needs_user_action") capture?.stop()
+            else if (explicitlyStopped && NativeRuntime.stopSource == "user") capture?.stop()
+            else if (capture?.snapshot()?.state != "needs_user_action")
+                capture?.stop(source = "native_observation",
+                    reason = if (explicitlyStopped) "start_failed_cleanup" else "capture_ended_without_user_stop")
         } catch (e: Exception) { return e.message ?: "Finalization failed; original retained" }
         return failure
     }

@@ -20,6 +20,7 @@ public final class CaptureSession {
     private let monotonicClock: () -> Double
     private var lastWall: Double
     private var lastMonotonic: Double
+    public var id: String { session }
     public var elapsedMs: Int { totalBytes * 1000 / (rate * 2) }
     public var onFinalized: ((String) -> Void)?
     public func snapshot() throws -> SessionState {
@@ -96,7 +97,7 @@ public final class CaptureSession {
             resuming = false
             if segmentBytes == chunkBytes { try finalize() }
         }
-        if totalBytes == maxBytes { try stop() }
+        if totalBytes == maxBytes { try stop(source: "native_observation", reason: "max_duration_reached") }
     }
 
     public func interrupt(reason: String) throws {
@@ -136,11 +137,15 @@ public final class CaptureSession {
         resuming = permitted
     }
 
-    public func stop() throws {
+    public func stop(source: String = "user", reason: String = "unknown") throws {
         if stopped { return }
+        if totalBytes == 0 {
+            try fail()
+            return
+        }
         try finalize()
         try updateSession(session, owner: owner, state: "stopped", capturedFrames: totalBytes / 2,
-                                eventType: "stop")
+                                eventType: "stop", source: source, reason: reason)
         stopped = true
     }
     public func resumeFailed() throws {
@@ -150,7 +155,7 @@ public final class CaptureSession {
         interrupted = true
         resuming = false
     }
-    public func fail() throws {
+    public func fail(reconcile: (() -> Void)? = nil) throws {
         if stopped { return }
         // Persist failure even if repairing the partial segment itself fails.
         do { try finalize() }
@@ -158,11 +163,13 @@ public final class CaptureSession {
             try store.updateSession(session, owner: owner, state: "failed", capturedFrames: totalBytes / 2,
                                     eventType: "capture_error", source: "native_observation", reason: "capture_failed")
             stopped = true
+            reconcile?()
             throw error
         }
         try store.updateSession(session, owner: owner, state: "failed", capturedFrames: totalBytes / 2,
                                 eventType: "capture_error", source: "native_observation", reason: "capture_failed")
         stopped = true
+        reconcile?()
     }
     private func finalize() throws {
         guard let id = current else { return }

@@ -11,10 +11,11 @@ maestro --device "$DEVICE_ID" test -e APP_ID="$APP_ID" e2e/maestro/native-audio.
 ```
 
 The flow records at least five seconds, backgrounds and foregrounds the app
-without stopping its process, manually pauses, checks that captured duration
-remains unchanged through another background/foreground cycle, resumes, checks
-the estimated gap details, then stops recording. It asserts visible native state
-and duration. It does not clear application data or credentials.
+without stopping its process, confirms that pause and gap diagnostics are not
+offered on screen, then stops recording. It asserts visible native state and
+duration. Native interruption details must still be checked in the signed
+journal, not on the recording screen. It does not clear application data or
+credentials.
 
 Use the installed build's application/bundle identifier for `APP_ID`.
 Record device model, OS, build revision, Maestro version and the command outcome

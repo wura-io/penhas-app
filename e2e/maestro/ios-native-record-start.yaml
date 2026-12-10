@@ -7,5 +7,5 @@ name: Start iOS native recording from recordings list
     id: audio-start
 - extendedWaitUntil:
     visible:
-      id: audio-pause
+      id: audio-state-recording
     timeout: 20000

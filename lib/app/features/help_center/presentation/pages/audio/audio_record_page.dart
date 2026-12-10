@@ -24,34 +24,111 @@ class AudioRecordPage extends StatefulWidget {
 class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
   final GlobalKey<ScaffoldState> _scaffoldKey = GlobalKey<ScaffoldState>();
   AudioActivity? _audioActivity;
-  bool _changingRecording = false;
   StreamSubscription? _streamSubscription;
+  bool _stopping = false;
+  bool _startFailed = false;
+  bool _stopFailed = false;
   AudioRecordController get controller => widget.controller;
+
+  Future<void> _stopRecording() async {
+    if (_stopping) return;
+    _stopping = true;
+    var triedClose = false;
+    final activity = _audioActivity;
+    if (mounted && activity?.status == 'stopped') {
+      setState(() => _audioActivity = AudioActivity(
+            activity!.time,
+            activity.decibels,
+            status: 'finalizing',
+            recoveryWarnings: activity.recoveryWarnings,
+            gaps: activity.gaps,
+          ));
+    }
+    try {
+      if (!mounted) return;
+      if (_startFailed || _stopFailed) {
+        triedClose = true;
+        await controller.closeWithoutSaving();
+      } else {
+        await controller.stopAudioRecord();
+      }
+    } catch (_) {
+      if (!mounted) return;
+      if (_startFailed && !triedClose) {
+        try {
+          await controller.closeWithoutSaving();
+          return;
+        } catch (_) {
+          // A live microphone cannot be dismissed as an unsaved recording.
+        }
+      }
+      setState(() {
+        _stopFailed = true;
+        _audioActivity = AudioActivity(_audioActivity?.time ?? '', 0,
+            status: 'unconfirmed',
+            recoveryWarnings:
+                _audioActivity?.recoveryWarnings ?? const <String>[]);
+      });
+      showSnackBar(
+        scaffoldKey: _scaffoldKey,
+        message: 'Não foi possível confirmar o salvamento da gravação.',
+      );
+    } finally {
+      _stopping = false;
+    }
+  }
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((timeStamp) async {
-      try {
-        await controller.startAudioRecord();
-      } catch (_) {
-        if (!mounted) return;
-        setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
-        showSnackBar(
-            scaffoldKey: _scaffoldKey,
-            message: 'Não foi possível iniciar a gravação.');
-      }
+    WidgetsBinding.instance.addPostFrameCallback((timeStamp) {
+      unawaited(_beginRecording());
     });
 
     _streamSubscription = controller.audioActivity.listen((event) {
       if (!mounted) return;
       setState(() {
-        _audioActivity = event;
+        final warnings = event.recoveryWarnings.isEmpty
+            ? _audioActivity?.recoveryWarnings ?? const <String>[]
+            : event.recoveryWarnings;
+        _audioActivity = AudioActivity(event.time, event.decibels,
+            status: _stopFailed
+                ? 'unconfirmed'
+                : event.status == 'stopped'
+                    ? 'finalizing'
+                    : event.status,
+            recoveryWarnings: warnings,
+            gaps: event.gaps);
       });
+      if (event.status == 'stopped' &&
+          !_stopping &&
+          !_startFailed &&
+          !_stopFailed) {
+        unawaited(_stopRecording());
+      }
     }, onError: (_) {
       if (!mounted) return;
-      setState(() => _audioActivity = AudioActivity('', 0, status: 'error'));
+      setState(() => _audioActivity = AudioActivity(
+          _audioActivity?.time ?? '', 0,
+          status: _stopFailed ? 'unconfirmed' : 'error',
+          recoveryWarnings:
+              _audioActivity?.recoveryWarnings ?? const <String>[]));
     });
+  }
+
+  Future<void> _beginRecording() async {
+    try {
+      await controller.startAudioRecord();
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _startFailed = true;
+        _audioActivity = AudioActivity('', 0, status: 'error');
+      });
+      showSnackBar(
+          scaffoldKey: _scaffoldKey,
+          message: 'Não foi possível iniciar a gravação.');
+    }
   }
 
   @override
@@ -62,31 +139,13 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
     super.dispose();
   }
 
-  Future<void> _changeRecording(Future<void> Function() action) async {
-    if (_changingRecording) return;
-    setState(() => _changingRecording = true);
-    try {
-      await action();
-    } catch (_) {
-      if (mounted) {
-        showSnackBar(
-          scaffoldKey: _scaffoldKey,
-          message:
-              'Não foi possível alterar a gravação. Confira o estado exibido.',
-        );
-      }
-    } finally {
-      if (mounted) setState(() => _changingRecording = false);
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, result) async {
         if (didPop) return;
-        controller.stopAudioRecord();
+        await _stopRecording();
       },
       child: Scaffold(
         key: _scaffoldKey,
@@ -98,20 +157,19 @@ class _AudioRecordState extends State<AudioRecordPage> with SnackBarHandler {
           child: ListView(
             padding: const EdgeInsets.all(24),
             children: [
-              SoundRecordWidget(
-                audioActivity: _audioActivity,
-                onPressed: () async => controller.stopAudioRecord(),
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 40),
+                child: SoundRecordWidget(
+                  audioActivity: _audioActivity,
+                  onPressed: _stopFailed ? null : _stopRecording,
+                ),
               ),
-              AudioRecordControls(
-                activity: _audioActivity,
-                busy: _changingRecording,
-                onPause: controller.supportsPause
-                    ? () => _changeRecording(controller.pauseAudioRecord)
-                    : null,
-                onResume: controller.supportsPause
-                    ? () => _changeRecording(controller.resumeAudioRecord)
-                    : null,
-              ),
+              AudioRecordControls(activity: _audioActivity),
+              if (_stopFailed)
+                TextButton(
+                  onPressed: _stopRecording,
+                  child: const Text('Fechar sem confirmar salvamento'),
+                ),
             ],
           ),
         ),
