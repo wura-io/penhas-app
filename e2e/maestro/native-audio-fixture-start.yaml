@@ -5,5 +5,5 @@ name: Start native recovery fixture on authenticated Help Center
     id: audio-start
 - extendedWaitUntil:
     visible:
-      id: audio-pause
+      id: audio-state-recording
     timeout: 20000

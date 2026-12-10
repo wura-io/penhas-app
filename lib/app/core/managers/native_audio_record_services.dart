@@ -106,6 +106,10 @@ class NativeAudioRecordServices extends AudioPermissionServices
   final _progress = StreamController<AudioActivity>.broadcast();
   StreamSubscription<Map<String, dynamic>>? _subscription;
   String _time = '00:00:00';
+  String? _activeSession;
+  Completer<String?>? _startSessionReady;
+  Future<void>? _starting;
+  bool _disposed = false;
 
   @override
   Stream<AudioActivity> get onProgress => _progress.stream;
@@ -113,36 +117,116 @@ class NativeAudioRecordServices extends AudioPermissionServices
   Future<void> resume() => _native.resume();
 
   @override
-  Future<void> start() async {
+  Future<void> start() {
+    if (_disposed) {
+      return Future.error(StateError('Recording service disposed'));
+    }
+    final pending = _starting;
+    if (pending != null) return pending;
+    final ready = Completer<String?>();
+    _startSessionReady = ready;
+    late final Future<void> tracked;
+    tracked = _start(ready).whenComplete(() {
+      if (!ready.isCompleted) ready.complete(null);
+      if (identical(_startSessionReady, ready)) _startSessionReady = null;
+      if (identical(_starting, tracked)) _starting = null;
+    });
+    _starting = tracked;
+    return tracked;
+  }
+
+  Future<void> _start(Completer<String?> ready) async {
     // Capture uses only the account already validated at sign-in/app setup.
     // A changed token or endpoint must never reuse another account's owner.
     final identity = await _recordingIdentity(configuration,
         client: client, allowNetwork: false);
     final current = await _native.getState();
+    if (_disposed) {
+      if (['recording', 'starting', 'interrupted', 'resuming', 'paused']
+          .contains(current['state'])) {
+        final session = current['session'] as String?;
+        if (session != null) {
+          await _native.stopConfirmed(session: session);
+        }
+      }
+      throw StateError('Recording service disposed');
+    }
     if (['recording', 'starting', 'interrupted', 'resuming', 'paused']
         .contains(current['state'])) {
       _listen();
+      _activeSession = current['session'] as String?;
+      ready.complete(_activeSession);
       _onEvent(current);
       return;
     }
     final permission = await requestPermission();
+    if (_disposed) throw StateError('Recording service disposed');
     if (!permission.maybeWhen(granted: () => true, orElse: () => false)) {
       throw StateError('Microphone permission was not granted');
     }
     _listen();
-    final recovered = await _native.getState();
-    if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
-        recovered['state'] == 'needs_user_action') {
-      _onEvent(recovered);
+    String? attemptedSession;
+    try {
+      final recovered = await _native.getState();
+      if ((recovered['recoveryWarnings'] as List? ?? const []).isNotEmpty ||
+          recovered['state'] == 'needs_user_action') {
+        _progress.add(AudioActivity(_time, 0,
+            status: recovered['state'] == 'needs_user_action'
+                ? 'needs_user_action'
+                : 'recovery',
+            recoveryWarnings: List<String>.from(
+                recovered['recoveryWarnings'] as List? ?? const [])));
+      }
+      final (_, maximum) = await durations();
+      if (_disposed) throw StateError('Recording service disposed');
+      final session = const Uuid().v4();
+      _activeSession = session;
+      attemptedSession = session;
+      ready.complete(session);
+      await _native.start(
+          session: session,
+          chunkSeconds: 5,
+          maxSeconds: maximum,
+          owner: identity.owner,
+          endpoint: identity.endpoint,
+          token: identity.token);
+    } catch (error, stack) {
+      var captureStopped = attemptedSession == null;
+      if (attemptedSession != null) {
+        Future<void> cleanupAttempt() async {
+          final terminal =
+              await _native.cleanupStart(session: attemptedSession!);
+          captureStopped = terminal['session'] == attemptedSession &&
+              ['stopped', 'failed', 'interrupted', 'needs_user_action']
+                  .contains(terminal['state']);
+        }
+
+        try {
+          final state = await _native.getState();
+          if (state['session'] != attemptedSession ||
+              !['recording', 'starting', 'paused', 'interrupted', 'resuming']
+                  .contains(state['state'])) {
+            captureStopped = true;
+          } else {
+            await cleanupAttempt();
+          }
+        } catch (_) {
+          try {
+            await cleanupAttempt();
+          } catch (_) {
+            // Retain the session for a later explicit stop if finalization failed.
+          }
+        }
+      }
+      if (captureStopped) {
+        if (_activeSession == attemptedSession) _activeSession = null;
+        if (_activeSession == null) {
+          await _subscription?.cancel();
+          _subscription = null;
+        }
+      }
+      Error.throwWithStackTrace(error, stack);
     }
-    final (_, maximum) = await durations();
-    await _native.start(
-        session: const Uuid().v4(),
-        chunkSeconds: 5,
-        maxSeconds: maximum,
-        owner: identity.owner,
-        endpoint: identity.endpoint,
-        token: identity.token);
   }
 
   void _listen() {
@@ -151,7 +235,15 @@ class NativeAudioRecordServices extends AudioPermissionServices
   }
 
   void _onEvent(Map<String, dynamic> event) {
+    if (_disposed) return;
     if (event['type'] != 'progress' && event['type'] != 'state') return;
+    final active = _activeSession;
+    final session = event['session'] as String?;
+    if (active == null ||
+        session == null ||
+        active.toLowerCase() != session.toLowerCase()) {
+      return;
+    }
     final ms = (event['elapsedMs'] as num?)?.toInt();
     if (ms != null) {
       _time = '${(ms ~/ 60000).toString().padLeft(2, '0')}:'
@@ -175,9 +267,40 @@ class NativeAudioRecordServices extends AudioPermissionServices
   }
 
   @override
-  Future<void> stop() => _native.stop();
+  Future<void> stop() async {
+    final pendingStart = _startSessionReady;
+    final expectedSession = (await pendingStart?.future) ?? _activeSession;
+    if (expectedSession == null) {
+      throw StateError('Recording session is not available for finalization');
+    }
+    final terminal = await _native.stopConfirmed(session: expectedSession);
+    if (terminal['session'] != expectedSession ||
+        terminal['state'] != 'stopped') {
+      throw StateError('Recording finalization was not confirmed');
+    }
+    if (_activeSession == expectedSession) _activeSession = null;
+    if (identical(_startSessionReady, pendingStart)) {
+      _startSessionReady = null;
+    }
+  }
+
   @override
   Future<void> dispose() async {
+    _disposed = true;
+    final session = _activeSession;
+    if (session != null) {
+      try {
+        await _native.stopConfirmed(session: session);
+        if (_activeSession == session) _activeSession = null;
+      } catch (_) {
+        final state = await _native.getState();
+        if (state['session'] == session &&
+            ['recording', 'starting', 'paused', 'interrupted', 'resuming']
+                .contains(state['state'])) {
+          rethrow;
+        }
+      }
+    }
     await _subscription?.cancel();
     _subscription = null;
     await _progress.close();

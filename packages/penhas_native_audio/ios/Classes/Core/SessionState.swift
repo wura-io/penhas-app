@@ -101,6 +101,27 @@ extension EvidenceStore {
         return value
     }
 
+    public func confirmStop(_ id: String, owner: String) throws -> SessionState {
+        var value = try session(id, owner: owner)
+        if value.state == "interrupted" {
+            try updateSession(value.id, owner: owner, state: "stopped", capturedFrames: value.capturedFrames,
+                              eventType: "stop", source: "user", reason: "explicit_stop_after_interruption")
+            value = try session(value.id, owner: owner)
+        }
+        guard value.state == "stopped",
+              !FileManager.default.fileExists(atPath: try transitionURL(value.id).path) else { throw StoreError.invalid }
+        return value
+    }
+
+    func inactiveSession(_ id: String, owner: String) throws -> SessionState {
+        let value = try session(id, owner: owner)
+        guard ["stopped", "failed", "interrupted", "needs_user_action"].contains(value.state) else {
+            throw StoreError.invalid
+        }
+        if value.state == "stopped" { return try confirmStop(id, owner: owner) }
+        return value
+    }
+
     func beginSession(_ id: String, owner: String, sampleRate: Int) throws {
         try requireEncryptionKey()
         _ = try signedJournal?(owner, id)
@@ -110,14 +131,19 @@ extension EvidenceStore {
         try saveSession(SessionState(id: id, owner: owner, sampleRate: sampleRate,
                                      startedAt: now, updatedAt: now, state: "starting",
                                      clockIdentity: clockIdentity, checkpointMonotonicNs: monotonicNow()))
-        try updateSession(id, owner: owner, state: "starting", capturedFrames: 0,
-                          eventType: "start", source: "user", reason: "capture_requested")
+        do {
+            try updateSession(id, owner: owner, state: "starting", capturedFrames: 0,
+                              eventType: "start", source: "user", reason: "capture_requested")
+        } catch {
+            try? recoverSessions()
+            throw error
+        }
     }
 
     func updateSession(_ id: String, owner: String, state: String, capturedFrames: Int,
                        eventType: String? = nil, source: String = "user", reason: String = "unknown") throws {
         var value = try session(id, owner: owner)
-        let transition = try transitionURL(id)
+        let transition = try transitionURL(value.id)
         guard !FileManager.default.fileExists(atPath: transition.path) else { throw StoreError.invalid }
         let audioEndAt = ["interruption_begin", "pause", "recovery"].contains(eventType ?? "") ? value.updatedAt : nil
         value.state = state
@@ -132,7 +158,7 @@ extension EvidenceStore {
                 monotonicNs: value.checkpointMonotonicNs!, capturedFrames: capturedFrames,
                 audioEndAt: audioEndAt)]
             if let signedJournal {
-                var fields = manifestFields(session: id, type: eventType, declaredAt: value.updatedAt,
+                var fields = manifestFields(session: value.id, type: eventType, declaredAt: value.updatedAt,
                                             source: source, reason: reason)
                 fields["captured_frames"] = capturedFrames
                 fields["monotonic_ns"] = value.checkpointMonotonicNs!
@@ -143,7 +169,7 @@ extension EvidenceStore {
                     .write(to: transition, options: .atomic)
                 let marker = try FileHandle(forWritingTo: transition)
                 try marker.synchronize(); try marker.close()
-                do { try signedJournal(owner, id).commit(fields) }
+                do { try signedJournal(owner, value.id).commit(fields) }
                 catch {
                     // Preserve a failed checkpoint without recursively requesting a signature.
                     value.state = "failed"

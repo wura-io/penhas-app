@@ -57,13 +57,17 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     final status = widget.audioActivity?.status ?? 'starting';
     final canStop =
         ['recording', 'paused', 'interrupted', 'resuming'].contains(status);
+    final durationText = widget.audioActivity?.time ?? '';
+    final enlargedDuration = MediaQuery.textScalerOf(context).scale(35) > 50;
     final label = switch (status) {
       'recording' => 'Gravando',
-      'paused' => 'Gravação pausada',
+      'paused' => 'Gravação interrompida. Pare e inicie uma nova gravação.',
       'stopped' => 'Salvo neste aparelho',
+      'finalizing' => 'Confirmando salvamento',
+      'unconfirmed' => 'Salvamento não confirmado',
       'needs_user_action' => 'Gravação interrompida. Inicie uma nova gravação.',
       'interrupted' => 'Gravação interrompida',
-      'resuming' => 'Retomando gravação',
+      'resuming' => 'Preparando gravação',
       'failed' || 'error' => 'Falha na gravação',
       'idle' => 'Gravação não iniciada',
       _ => 'Iniciando gravação',
@@ -71,6 +75,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
     return LayoutBuilder(builder: (context, constraints) {
       final narrow = desiredDiameter > constraints.maxWidth;
       final diameter = narrow ? constraints.maxWidth : desiredDiameter;
+      final durationOutside = narrow || enlargedDuration;
       final compact = diameter <
           (42 + MediaQuery.textScalerOf(context).scale(14) * 3 * 1.4)
               .clamp(160.0, double.infinity);
@@ -78,7 +83,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
         container: true,
         identifier: 'audio-duration',
         child: Text(
-          widget.audioActivity?.time ?? '',
+          durationText,
           textAlign: TextAlign.center,
           style: TextStyle(
             fontFamily: 'Lato',
@@ -95,7 +100,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
               container: true,
               identifier: 'audio-stop',
               label: canStop ? 'Parar gravação' : 'Fechar gravação',
-              button: true,
+              button: widget.onPressed != null,
               onTap: widget.onPressed,
               explicitChildNodes: true,
               child: InkWell(
@@ -135,7 +140,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                               style:
                                   TextStyle(color: Colors.white, fontSize: 14)),
                         ),
-                      if (!narrow) duration,
+                      if (!durationOutside && durationText.isNotEmpty) duration,
                     ],
                   ),
                 ),
@@ -153,7 +158,7 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                           color: DesignSystemColors.darkIndigo, fontSize: 14)),
                 ),
               ),
-            if (narrow) duration,
+            if (durationOutside && durationText.isNotEmpty) duration,
             Semantics(
               container: true,
               identifier: 'audio-state-$status',
@@ -163,7 +168,8 @@ class _SoundRecordWidgetState extends State<SoundRecordWidget>
                   style: const TextStyle(
                       color: DesignSystemColors.darkIndigo, fontSize: 14)),
             ),
-            if ((widget.audioActivity?.gapCount ?? 0) > 0)
+            if (status != 'recording' &&
+                (widget.audioActivity?.gapCount ?? 0) > 0)
               Semantics(
                 container: true,
                 child: Text(

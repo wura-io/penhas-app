@@ -1,7 +1,184 @@
 import XCTest
+import CryptoKit
 @testable import PenhasEvidence
 
 final class CaptureSessionTests: XCTestCase {
+    func testPartialInitializationQuarantinesPersistedStartingSession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation, owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        let store = try EvidenceStore(root: root, beforeWrite: { kind in
+            if kind == "transition_cleanup" { throw StoreError.invalid }
+        }, signedJournal: { _, _ in journal })
+        let session = UUID().uuidString
+
+        XCTAssertThrowsError(try CaptureSession(store: store, owner: "a", session: session,
+            sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10))
+        XCTAssertEqual(try store.session(session, owner: "a").state, "needs_user_action")
+        XCTAssertTrue(try store.recoveryIssues().contains { $0.reason == "signed_transition_uncertain" })
+    }
+
+    func testStopBeforeFirstSampleCannotBeConfirmedAsSaved() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+
+        try capture.stop()
+
+        XCTAssertEqual(try store.session(id, owner: "a").state, "failed")
+        XCTAssertThrowsError(try store.confirmStop(id, owner: "a"))
+    }
+
+    func testCaptureIdentityDoesNotRequireReadingBrokenSessionBeforeStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try FileManager.default.removeItem(at: root.appendingPathComponent("session-\(id.lowercased()).json"))
+
+        XCTAssertThrowsError(try capture.snapshot())
+        XCTAssertEqual(capture.id, id)
+    }
+
+    func testInterruptedRouteCanBeExplicitlyFinalizedBySession() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+        XCTAssertEqual(try store.session(session, owner: "a").state, "interrupted")
+
+        let result = try store.confirmStop(session, owner: "a")
+        XCTAssertEqual(result.id, session)
+        XCTAssertEqual(result.state, "stopped")
+        XCTAssertEqual(result.events.suffix(2).map(\.type), ["interruption_begin", "stop"])
+    }
+
+    func testInterruptedCleanupDoesNotForgeAnExplicitUserStop() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let id = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+
+        let inactive = try store.inactiveSession(id, owner: "a")
+
+        XCTAssertEqual(inactive.state, "interrupted")
+        XCTAssertEqual(inactive.events.map(\.type), ["start", "interruption_begin"])
+        XCTAssertFalse(inactive.events.contains { $0.type == "stop" && $0.source == "user" })
+    }
+
+    func testUncertainStoppedStateCannotConfirmSaving() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+        try capture.stop()
+        try Data("uncertain".utf8).write(to: store.transitionURL(session))
+
+        XCTAssertThrowsError(try store.confirmStop(session, owner: "a"))
+        XCTAssertThrowsError(try store.inactiveSession(session, owner: "a"))
+    }
+
+    func testPriorSessionCanBeConfirmedWithoutStoppingNewCapture() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let prior = UUID().uuidString
+        let previous = try CaptureSession(store: store, owner: "a", session: prior,
+                                          sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try previous.append(Data([1, 0]))
+        try previous.stop()
+        let current = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+
+        XCTAssertEqual(try store.confirmStop(prior, owner: "a").id, prior)
+        XCTAssertEqual(try current.snapshot().state, "starting")
+    }
+
+    func testInterruptedSessionConfirmationQueuesItsStopAuditEvent() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let session = UUID().uuidString
+        let capture = try CaptureSession(store: store, owner: "a", session: session,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+        let before = try store.pendingAudit(owner: "a").map { $0.event.type }
+        XCTAssertFalse(before.contains("stop"))
+
+        let result = try store.confirmStop(session, owner: "a")
+        XCTAssertEqual(result.state, "stopped")
+        XCTAssertTrue(try store.pendingAudit(owner: "a").contains { $0.event.type == "stop" })
+    }
+
+    func testAlternateUuidCaseUsesTheOriginalSignedSessionIdentity() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(
+            root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation,
+            owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        var signedSessions = [String]()
+        let store = try EvidenceStore(root: root, signedJournal: { _, session in
+            signedSessions.append(session)
+            return journal
+        })
+        let id = UUID().uuidString.lowercased()
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0, 2, 0]))
+        try capture.interrupt(reason: "audio_route_changed")
+
+        XCTAssertEqual(try store.confirmStop(id.uppercased(), owner: "a").state, "stopped")
+        XCTAssertEqual(signedSessions.last, id)
+    }
+
+    func testDirectUpdateWithAlternateUuidCaseUsesPersistedSessionForSigning() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let key = P256.Signing.PrivateKey()
+        let journal = try SignedJournal(
+            root: root.appendingPathComponent("chain"),
+            publicKey: key.publicKey.x963Representation,
+            owner: "a",
+            sign: { try key.signature(for: $0).derRepresentation })
+        var signedSessions = [String]()
+        let store = try EvidenceStore(root: root, signedJournal: { _, session in
+            signedSessions.append(session)
+            return journal
+        })
+        let id = UUID().uuidString.lowercased()
+        let capture = try CaptureSession(store: store, owner: "a", session: id,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        try capture.append(Data([1, 0]))
+
+        try store.updateSession(id.uppercased(), owner: "a", state: "paused", capturedFrames: 1,
+                                eventType: "pause")
+
+        XCTAssertEqual(signedSessions.last, id)
+    }
+
     func testWarningHistoryIncludesOlderSessionsAndRedactsUnattributedIssues() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -440,6 +617,21 @@ final class CaptureSessionTests: XCTestCase {
         XCTAssertEqual(try store.list(owner: "a").map { try store.read($0.id).suffix(4) }, [Data([1, 0, 2, 0])])
     }
 
+    func testFailedInitializationSchedulesDurableCaptureError() throws {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let store = try EvidenceStore(root: root)
+        let capture = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
+                                         sampleRate: 8000, chunkSeconds: 5, maxSeconds: 10)
+        var pendingEvents = [String]()
+
+        try capture.fail(reconcile: {
+            pendingEvents = (try? store.pendingAudit(owner: "a").map(\.event.type)) ?? []
+        })
+
+        XCTAssertTrue(pendingEvents.contains("capture_error"))
+    }
+
     func testRelaunchRequiresUserActionAndPreservesPartialAudio() throws {
         let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         defer { try? FileManager.default.removeItem(at: root) }
@@ -485,6 +677,7 @@ final class CaptureSessionTests: XCTestCase {
         let capture = try CaptureSession(store: store, owner: "a", session: UUID().uuidString,
                                          sampleRate: 8000, chunkSeconds: 1, maxSeconds: 2)
         try capture.append(Data([1, 0, 2, 0])); try capture.stop(); try capture.stop()
+        XCTAssertEqual(try capture.snapshot().events.last?.source, "user")
         try capture.append(Data([3, 0]))
         let record = try XCTUnwrap(store.list(owner: "a").first)
         XCTAssertEqual(try store.read(record.id).dropFirst(44), Data([1, 0, 2, 0]))
@@ -501,6 +694,8 @@ final class CaptureSessionTests: XCTestCase {
         try capture.append(samples)
         XCTAssertTrue(capture.stopped)
         try capture.stop()
+        XCTAssertEqual(try capture.snapshot().events.last?.source, "native_observation")
+        XCTAssertEqual(try capture.snapshot().events.last?.reason, "max_duration_reached")
         let records = try store.list(owner: "a")
         XCTAssertEqual(records.map(\.sequence), [1, 2])
         let recorded = try records.reduce(into: Data()) { $0.append(try store.read($1.id).dropFirst(44)) }
