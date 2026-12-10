@@ -86,6 +86,18 @@ void main() {
     });
 
     group('loadPage', () {
+      test('pending tile can be compared with a playing server recording',
+          () async {
+        when(() => audioSyncManager.pendingUploads()).thenAnswer(
+          (_) async => [
+            {'taskId': 'pending', 'status': 'nativePending'}
+          ],
+        );
+        await sut.loadPage();
+        final tiles = loadedTiles(sut.currentState);
+        expect(tiles.first.audio == tiles.last.audio, isFalse);
+      });
+
       test('audit-only sessions are labeled and cannot be played', () async {
         when(() => audioSyncManager.pendingUploads()).thenAnswer((_) async => [
               {
@@ -193,6 +205,7 @@ void main() {
 
           final uploading = tiles[0];
           expect(uploading.uploadStatus, TileUploadStatus.uploading);
+          expect(uploading.audio.createdAt, isNull);
           expect(uploading.uploadProgress, 42);
           expect(uploading.description, contains('Enviando'));
           expect(uploading.description, contains('42%'));
