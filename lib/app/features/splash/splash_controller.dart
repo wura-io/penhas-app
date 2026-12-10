@@ -78,6 +78,7 @@ abstract class _SplashControllerBase with Store {
       );
       return;
     }
+    _forwardToAuthentication();
   }
 
   Future<void> _forwardToAuthenticated() async {

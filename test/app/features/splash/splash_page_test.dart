@@ -117,6 +117,22 @@ void main() {
               .pushReplacementNamed('/authentication'));
         });
 
+        test('two invalidated checks cannot leave splash stranded', () async {
+          when(() => AppModulesMock.appConfiguration.authorizationStatus)
+              .thenAnswer((_) async => AuthorizationStatus.authenticated);
+          when(() => AppModulesMock.appStateUseCase.check())
+              .thenAnswer((_) async => left(SessionTransitionFailure()));
+          when(() =>
+                  AppModulesMock.modularNavigator.pushReplacementNamed(any()))
+              .thenAnswer((_) async => null);
+
+          await controller.init();
+
+          verify(() => AppModulesMock.appStateUseCase.check()).called(2);
+          verify(() => AppModulesMock.modularNavigator
+              .pushReplacementNamed('/authentication')).called(1);
+        });
+
         testWidgets(
           'with ServerSideSessionFailed forward to `authentication`',
           (tester) async {
