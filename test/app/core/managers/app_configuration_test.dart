@@ -958,6 +958,34 @@ void main() {
       verifyNever(() => mockHive.deleteFromDisk());
     });
 
+    test('failed native suspension does not reopen the old credential',
+        () async {
+      TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+          .setMockMethodCallHandler(const MethodChannel('penhas/evidence'),
+              (call) async {
+        if (call.method == 'suspend') {
+          throw PlatformException(code: 'microphone-still-active');
+        }
+        return null;
+      });
+      addTearDown(() {
+        TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger
+            .setMockMethodCallHandler(
+                const MethodChannel('penhas/evidence'), null);
+      });
+      final storage = _MemoryStorage()..data[apiTokenKey] = 'old';
+      final configuration = AppConfiguration(
+        storage: storage,
+        hive: mockHive,
+        flutterBackgroundService: MockBackgroundService(),
+      );
+
+      await expectLater(
+          configuration.logout(), throwsA(isA<PlatformException>()));
+      expect(storage.data[cleanupPendingKey], 'pending');
+      expect(await configuration.apiToken, isEmpty);
+    });
+
     test('a new login resumes scheduling only after publishing its token',
         () async {
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger

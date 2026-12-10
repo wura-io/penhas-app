@@ -335,11 +335,11 @@ class AppConfiguration extends ChangeNotifier
   }
 
   Future<void> _performLogout() async {
-    await PenhasNativeAudio().suspend();
     final cleanupWasPending = await _storage.get(_cleanupPendingKey) != null;
     if (!cleanupWasPending) {
       await _storage.put(_cleanupPendingKey, 'pending');
     }
+    await PenhasNativeAudio().suspend();
     try {
       await _storage.delete(_tokenKey);
     } catch (error, stack) {
