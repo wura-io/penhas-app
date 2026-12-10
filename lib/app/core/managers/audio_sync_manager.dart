@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:background_downloader/background_downloader.dart';
@@ -381,20 +382,33 @@ class AudioSyncManager implements IAudioSyncManager {
   }
 
   @override
-  Future<Either<Failure, File>> cache(AudioEntity audio) {
+  Future<Either<Failure, File>> cache(AudioEntity audio) async {
+    final String? token;
+    try {
+      token = await _serverConfiguration.apiToken;
+    } catch (error, stack) {
+      logError(error, stack);
+      return left(ServerSideSessionFailed());
+    }
+    if (token == null || token.isEmpty) return left(ServerSideSessionFailed());
+    final scope = sha256
+        .convert(utf8.encode('${_serverConfiguration.baseUri.origin}\n$token'))
+        .toString();
     final id = audio.id;
-    if (id == null || id.trim().isEmpty) return _cacheAudio(audio);
-    return _cacheInFlight.putIfAbsent(id, () {
+    if (id == null || id.trim().isEmpty) return _cacheAudio(audio, scope);
+    final key = '$scope:$id';
+    return _cacheInFlight.putIfAbsent(key, () {
       late final Future<Either<Failure, File>> pending;
-      pending = _cacheAudio(audio).whenComplete(() {
-        if (identical(_cacheInFlight[id], pending)) _cacheInFlight.remove(id);
+      pending = _cacheAudio(audio, scope).whenComplete(() {
+        if (identical(_cacheInFlight[key], pending)) _cacheInFlight.remove(key);
       });
       return pending;
     });
   }
 
-  Future<Either<Failure, File>> _cacheAudio(AudioEntity audio) async {
-    final File file = await cacheFile(audio);
+  Future<Either<Failure, File>> _cacheAudio(
+      AudioEntity audio, String scope) async {
+    final File file = await cacheFile(audio, scope);
     const int emptyFileSize = 100;
 
     try {
@@ -554,8 +568,8 @@ class _AudioCandidate {
 }
 
 extension _AudioSyncManager on AudioSyncManager {
-  Future<File> cacheFile(AudioEntity audio) async {
-    final fileName = [audio.id, 'cached'].join('.');
+  Future<File> cacheFile(AudioEntity audio, String scope) async {
+    final fileName = [scope, audio.id, 'cached'].join('.');
     final path =
         await getTemporaryDirectory().then((dir) => p.join(dir.path, fileName));
 

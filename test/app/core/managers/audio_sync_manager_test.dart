@@ -183,6 +183,12 @@ void main() {
   });
 
   group('cache', () {
+    setUp(() {
+      when(() => serverConfiguration.apiToken).thenAnswer((_) async => 'token');
+      when(() => serverConfiguration.baseUri)
+          .thenReturn(Uri.parse('https://api.example.test'));
+    });
+
     AudioEntity audio(String id) => AudioEntity(
           id: id,
           audioDuration: '1s',
@@ -194,18 +200,17 @@ void main() {
 
     test('returns the cached file without downloading when it is populated',
         () async {
-      // arrange: pre-populate the cache file beyond the empty threshold
-      final cached =
-          File(p.join(tempDir.path, 'temporary', 'cached-big.cached'));
-      cached.parent.createSync(recursive: true);
-      cached.writeAsBytesSync(List<int>.filled(200, 0));
-
-      // act
+      when(() => repository.download(any(), any()))
+          .thenAnswer((invocation) async {
+        (invocation.positionalArguments[1] as File)
+            .writeAsBytesSync(List<int>.filled(200, 0));
+        return right(const ValidField());
+      });
+      await sut.cache(audio('cached-big'));
       final result = await sut.cache(audio('cached-big'));
 
-      // assert
       expect(result.isRight(), isTrue);
-      verifyNever(() => repository.download(any(), any()));
+      verify(() => repository.download(any(), any())).called(1);
     });
 
     test('downloads when the cache file is empty', () async {
@@ -258,6 +263,43 @@ void main() {
       expect((await loadingB).isRight(), isTrue);
       expect((await loadingC).isRight(), isTrue);
       expect((await returningB).isRight(), isTrue);
+    });
+
+    test('an account change cannot share an in-flight recording cache',
+        () async {
+      var token = 'account-A';
+      when(() => serverConfiguration.apiToken).thenAnswer((_) async => token);
+      final pendingA = Completer<Either<Failure, ValidField>>();
+      final requestedA = Completer<void>();
+      var downloads = 0;
+      when(() => repository.download(any(), any())).thenAnswer((invocation) {
+        final file = invocation.positionalArguments[1] as File;
+        if (++downloads == 1) {
+          requestedA.complete();
+          return pendingA.future.then((result) {
+            file.writeAsBytesSync(List<int>.filled(200, 65));
+            return result;
+          });
+        }
+        file.writeAsBytesSync(List<int>.filled(200, 66));
+        return Future.value(right(const ValidField()));
+      });
+      final recording = audio('same-id');
+      final first = sut.cache(recording);
+      await requestedA.future;
+      token = 'account-B';
+      final second = sut.cache(recording);
+      pendingA.complete(right(const ValidField()));
+
+      final firstResult = await first;
+      final secondResult = await second;
+      expect(downloads, 2);
+      expect(firstResult.isRight(), isTrue);
+      expect(secondResult.isRight(), isTrue);
+      final firstFile = firstResult.getOrElse(() => throw StateError('A'));
+      final secondFile = secondResult.getOrElse(() => throw StateError('B'));
+      expect(firstFile.path, isNot(secondFile.path));
+      expect(secondFile.readAsBytesSync(), List<int>.filled(200, 66));
     });
 
     test('propagates a download failure as Left', () async {
