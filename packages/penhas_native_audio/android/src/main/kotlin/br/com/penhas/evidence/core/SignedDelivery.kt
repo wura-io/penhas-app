@@ -3,6 +3,7 @@ package br.com.penhas.evidence.core
 import java.io.File
 import java.io.FileOutputStream
 import java.security.MessageDigest
+import kotlin.io.encoding.Base64
 import org.json.JSONObject
 
 data class SignedUpload(val endpoint: String, val file: File, val contentType: String = "application/json")
@@ -107,6 +108,9 @@ class SignedDelivery(private val store: EvidenceStore, private val journal: Sign
             } else {
                 val manifest = JSONObject(records[index - 1].payload.toString(Charsets.UTF_8))
                 val segment = manifest.getString("type") == "segment"
+                if (fields.has("timestampToken")) {
+                    require(segment && Base64.Default.decode(fields.getString("timestampToken")).isNotEmpty())
+                }
                 val expectedBytes = if (segment) manifest.getLong("audio_bytes") else records[index - 1].payload.size.toLong()
                 if (requireStorage) {
                     require(fields.getLong("bytes") == expectedBytes)

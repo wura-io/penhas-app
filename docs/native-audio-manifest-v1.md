@@ -57,6 +57,16 @@ complete manifests and binds `key_id` to the supplied public key.
 
 ## Scope of verification
 
+RFC 3161 timestamps are an optional server-side countersignature over the raw
+device signature bytes of an accepted audio segment, not a change to this v1
+manifest or the device's capture clock. When available, the server's receipt
+contains `timestampToken` (base64 DER TimeStampResp); native delivery validates
+its encoding and retains it with the receipt. The independent export verifier
+requires a trusted TSA root to establish timestamp validity. If the TSA is
+unavailable, capture and receipt delivery continue unstamped; a later timestamp
+cannot retroactively establish the capture time. See the backend
+`docs/rfc3161-audio-rollout.md` for rollout and retry details.
+
 The shared `native_tests/fixtures/signed-envelope-v1.json` fixture was generated
 independently with Python cryptography/OpenSSL using test-only P-256 scalar 1.
 Its fixed DER signature and payload hash are consumed by both native suites.

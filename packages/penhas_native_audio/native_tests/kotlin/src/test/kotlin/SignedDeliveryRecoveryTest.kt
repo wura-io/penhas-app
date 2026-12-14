@@ -13,7 +13,7 @@ import org.junit.Test
 
 class SignedDeliveryRecoveryTest {
     @Test fun receiptCommitFailuresRecoverWithoutFalseConfirmation() {
-        for (failure in listOf("audit_only", "receipt_commit", "audio_confirmation", "offline", "disk_busy", "expired_credentials", "legacy_expired_credentials", "invalid_receipt")) {
+        for (failure in listOf("audit_only", "receipt_commit", "audio_confirmation", "offline", "disk_busy", "expired_credentials", "legacy_expired_credentials", "invalid_receipt", "invalid_timestamp")) {
             verifyReceiptRecovery(failure)
         }
     }
@@ -80,12 +80,13 @@ class SignedDeliveryRecoveryTest {
             .put("objectVersion", JSONObject.NULL).put("receivedAt", "2026-01-01T00:00:00Z").toString())
         val body = JSONObject().put("id", UUID.randomUUID().toString()).put("session", session)
             .put("sequence", 2).put("sha256", hash(journal.records()[1].payload)).put("bytes", 16044)
-            .put("objectVersion", "version-1").put("receivedAt", "2026-01-01T00:00:00Z").toString()
+            .put("objectVersion", "version-1").put("receivedAt", "2026-01-01T00:00:00Z")
+            .put("timestampToken", "AQID").toString()
         fail = true
         val original = store.read(id)
         val earliestRetry = System.currentTimeMillis() + 900000
         val status = when (failure) { "offline", "disk_busy" -> 503; "expired_credentials" -> 401; "legacy_expired_credentials" -> 400; else -> 200 }
-        val response = when (failure) { "invalid_receipt" -> "{}"; "disk_busy" -> "{\"error\":\"upload_disk_busy\"}"; "legacy_expired_credentials" -> "{\"error\":\"expired_jwt\"}"; else -> body }
+        val response = when (failure) { "invalid_receipt" -> "{}"; "invalid_timestamp" -> JSONObject(body).put("timestampToken", "@@").toString(); "disk_busy" -> "{\"error\":\"upload_disk_busy\"}"; "legacy_expired_credentials" -> "{\"error\":\"expired_jwt\"}"; else -> body }
         assertThrows(Exception::class.java) { delivery.receive(status, response, if (failure == "disk_busy") 900 else null) }
         if (failure.contains("expired_credentials")) assertEquals("credentials", delivery.retryState.snapshot()["reason"])
         assertEquals(failure, "pending", store.evidence(id).status)
@@ -106,6 +107,9 @@ class SignedDeliveryRecoveryTest {
             reopened.receive(200, body)
         }
         assertEquals("uploaded", store.evidence(id).status)
+        if (failure != "audio_confirmation") {
+            assertEquals("AQID", JSONObject(File(journal.root, "delivery-2.json").readText()).getString("timestampToken"))
+        }
         assertEquals(3, journal.records().size)
     }
 }
