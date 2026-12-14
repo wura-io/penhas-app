@@ -43,7 +43,7 @@ final class SignedDeliveryRecoveryTests: XCTestCase {
         XCTAssertTrue(try reopen().auditQueue(owner: "owner").isEmpty)
     }
     func testReceiptCommitFailuresRecoverWithoutFalseConfirmation() throws {
-        for failure in ["receipt_commit", "audio_confirmation", "offline", "disk_busy", "expired_credentials", "legacy_expired_credentials", "invalid_receipt"] {
+        for failure in ["receipt_commit", "audio_confirmation", "offline", "disk_busy", "expired_credentials", "legacy_expired_credentials", "invalid_receipt", "invalid_timestamp"] {
             let root = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
             defer { try? FileManager.default.removeItem(at: root) }
             let key = P256.Signing.PrivateKey()
@@ -73,7 +73,8 @@ final class SignedDeliveryRecoveryTests: XCTestCase {
             let record = try journal.records()[1]
             let receipt: [String: Any] = ["id": UUID().uuidString, "session": session, "sequence": 2,
                 "sha256": SHA256.hash(data: record.payload).map { String(format: "%02x", $0) }.joined(),
-                "bytes": 16044, "objectVersion": "version-1", "receivedAt": "2026-01-01T00:00:00Z"]
+                "bytes": 16044, "objectVersion": "version-1", "receivedAt": "2026-01-01T00:00:00Z",
+                "timestampToken": "AQID"]
             let body = try JSONSerialization.data(withJSONObject: receipt)
             let original = try store.read(id)
             fail = true
@@ -87,6 +88,10 @@ final class SignedDeliveryRecoveryTests: XCTestCase {
             let responseBody: Data
             switch failure {
             case "invalid_receipt": responseBody = Data("{}".utf8)
+            case "invalid_timestamp":
+                var invalid = receipt
+                invalid["timestampToken"] = "@@"
+                responseBody = try JSONSerialization.data(withJSONObject: invalid)
             case "disk_busy": responseBody = Data("{\"error\":\"upload_disk_busy\"}".utf8)
             case "legacy_expired_credentials": responseBody = Data("{\"error\":\"expired_jwt\"}".utf8)
             default: responseBody = body
@@ -119,6 +124,10 @@ final class SignedDeliveryRecoveryTests: XCTestCase {
                 try reopened.receive(status: 200, body: body)
             }
             XCTAssertEqual(try store.evidence(id).status, "uploaded")
+            if failure != "audio_confirmation" {
+                let persisted = try Data(contentsOf: journal.root.appendingPathComponent("delivery-2.json"))
+                XCTAssertEqual((try JSONSerialization.jsonObject(with: persisted) as? [String: Any])?["timestampToken"] as? String, "AQID")
+            }
             XCTAssertEqual(try journal.records().count, 3)
         }
     }

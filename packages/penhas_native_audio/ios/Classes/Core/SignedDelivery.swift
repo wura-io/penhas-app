@@ -129,6 +129,10 @@ public final class SignedDelivery {
         } else {
             let manifest = try JSONSerialization.jsonObject(with: records[index - 1].payload) as! [String: Any]
             let segment = manifest["type"] as? String == "segment"
+            if let token = fields["timestampToken"] {
+                guard segment, let text = token as? String,
+                      let decoded = Data(base64Encoded: text), !decoded.isEmpty else { throw StoreError.invalid }
+            }
             let expectedBytes = segment ? manifest["audio_bytes"] as? Int : records[index - 1].payload.count
             if requireStorage {
                 guard fields["bytes"] as? Int == expectedBytes else { throw StoreError.invalid }
